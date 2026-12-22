@@ -10,19 +10,6 @@ namespace {
 
 using Words = std::vector<uint32_t>;
 
-// xorshift32, the same keys as rc-gpu-sort
-Words randomKeys(uint32_t count, uint32_t seed, uint32_t mask = 0xffffffff) {
-    Words keys(count);
-    uint32_t x = seed;
-    for (uint32_t& key : keys) {
-        x ^= x << 13;
-        x ^= x >> 17;
-        x ^= x << 5;
-        key = x & mask;
-    }
-    return keys;
-}
-
 Words steppedKeys(uint32_t count, uint32_t first, uint32_t step) {
     Words keys(count);
     for (uint32_t i = 0; i < count; i++) {
@@ -97,6 +84,18 @@ SortCase makeKeyValueCase(uint32_t count, uint32_t mask, uint32_t keyBits) {
     return sort;
 }
 
+}
+
+std::vector<uint32_t> randomKeys(uint32_t count, uint32_t seed, uint32_t mask) {
+    std::vector<uint32_t> keys(count);
+    uint32_t x = seed;
+    for (uint32_t& key : keys) {
+        x ^= x << 13;
+        x ^= x >> 17;
+        x ^= x << 5;
+        key = x & mask;
+    }
+    return keys;
 }
 
 std::vector<SortCase> makeSortCases() {

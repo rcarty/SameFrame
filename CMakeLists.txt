@@ -147,6 +147,8 @@ add_library(sameframe_demos STATIC
   app/file_watch.h
   app/files.cpp
   app/files.h
+  app/gpu_sort.cpp
+  app/gpu_sort.h
   app/gpu_timer.cpp
   app/gpu_timer.h
   app/live_shader.cpp
@@ -158,10 +160,19 @@ add_library(sameframe_demos STATIC
   app/triangle.cpp
   app/triangle.h
   app/ui.cpp
-  app/ui.h)
-target_include_directories(sameframe_demos PUBLIC app)
+  app/ui.h
+  src/gpu_sort/sort_plan.cpp
+  src/gpu_sort/sort_plan.h)
+target_include_directories(sameframe_demos PUBLIC app src)
 target_link_libraries(sameframe_demos PUBLIC sameframe_shader sameframe_image sameframe_camera imgui)
 sameframe_options(sameframe_demos)
+sameframe_shader(sameframe_demos shaders/gpu_sort/radix_histogram.slang radixHistogram compute)
+sameframe_shader(sameframe_demos shaders/gpu_sort/radix_scatter.slang radixScatter compute)
+sameframe_shader(sameframe_demos shaders/gpu_sort/radix_scatter_key_value.slang radixScatter compute)
+sameframe_shader(sameframe_demos shaders/gpu_sort/scan_blocks.slang scanBlocks compute)
+sameframe_shader(sameframe_demos shaders/gpu_sort/scan_add.slang scanAdd compute)
+sameframe_shader(sameframe_demos shaders/gpu_sort/bitonic_local.slang bitonicLocal compute)
+sameframe_shader(sameframe_demos shaders/gpu_sort/bitonic_global.slang bitonicGlobal compute)
 
 add_executable(sameframe app/main.cpp app/pane.cpp app/pane.h app/window.cpp app/window.h)
 target_link_libraries(sameframe PRIVATE sameframe_demos SDL3::SDL3)
@@ -199,9 +210,21 @@ target_link_libraries(ui_test PRIVATE sameframe_demos)
 target_compile_definitions(ui_test PRIVATE SDL_MAIN_HANDLED)
 sameframe_options(ui_test)
 
+add_executable(gpu_sort_test tests/gpu_sort/sort_test.cpp tests/gpu_sort/sort_cases.cpp
+  tests/gpu_sort/sort_harness.cpp)
+target_link_libraries(gpu_sort_test PRIVATE sameframe_demos)
+sameframe_options(gpu_sort_test)
+
+add_executable(gpu_sort_bench tests/gpu_sort/sort_bench.cpp tests/gpu_sort/sort_cases.cpp
+  tests/gpu_sort/sort_harness.cpp)
+target_link_libraries(gpu_sort_bench PRIVATE sameframe_demos)
+sameframe_options(gpu_sort_bench)
+
 foreach(backend IN LISTS SAMEFRAME_BACKENDS)
-  add_test(NAME rhi_${backend} COMMAND rhi_test "${CMAKE_BINARY_DIR}/shaders" ${backend})
-  set_tests_properties(rhi_${backend} PROPERTIES SKIP_RETURN_CODE 77)
+  foreach(test rhi gpu_sort)
+    add_test(NAME ${test}_${backend} COMMAND ${test}_test "${CMAKE_BINARY_DIR}/shaders" ${backend})
+    set_tests_properties(${test}_${backend} PROPERTIES SKIP_RETURN_CODE 77)
+  endforeach()
   foreach(test triangle ui)
     add_test(NAME ${test}_${backend} COMMAND ${test}_test "${CMAKE_SOURCE_DIR}/shaders" ${backend})
     set_tests_properties(${test}_${backend} PROPERTIES SKIP_RETURN_CODE 77)
@@ -228,6 +251,3 @@ add_executable(camera_test tests/camera_test.cpp)
 target_link_libraries(camera_test PRIVATE sameframe_camera)
 sameframe_options(camera_test)
 add_test(NAME camera COMMAND camera_test)
-
-add_subdirectory(shaders/gpu_sort)
-add_subdirectory(tests/gpu_sort)

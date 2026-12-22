@@ -19,6 +19,9 @@ struct SortCase {
     bool isScan = false;
 };
 
+// xorshift32, the same keys as rc-gpu-sort
+std::vector<uint32_t> randomKeys(uint32_t count, uint32_t seed, uint32_t mask = 0xffffffff);
+
 // empty if the CPU side doesn't match its saved results
 std::vector<SortCase> makeSortCases();
 

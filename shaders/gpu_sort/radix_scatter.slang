@@ -5,7 +5,7 @@ struct ScatterParams {
     StructuredBuffer<uint> keysIn;
     RWStructuredBuffer<uint> keysOut;
     StructuredBuffer<uint> offsets;
-#if KEY_VALUE
+#ifdef KEY_VALUE
     StructuredBuffer<uint> valuesIn;
     RWStructuredBuffer<uint> valuesOut;
 #endif
@@ -73,7 +73,7 @@ void radixScatter(uint thread: SV_GroupIndex, uint3 group: SV_GroupID) {
         if (valid) {
             uint target = nextOffset[digit] + readCounter(thread, digit) - 1;
             params.keysOut[target] = key;
-#if KEY_VALUE
+#ifdef KEY_VALUE
             params.valuesOut[target] = params.valuesIn[index];
 #endif
         }
