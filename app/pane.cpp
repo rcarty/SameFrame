@@ -63,11 +63,6 @@ bool Pane::openWindow(SDL_Window* parent, const Rect& rect, bool child) {
     desc.window = window_;
     desc.width = rect.width;
     desc.height = rect.height;
-    const std::unique_ptr<Demo> demo = makeDemo(desc_.demo);
-    if (!demo || !shader_.load(*desc_.compiler, desc_.backend, demo->shader())) {
-        std::fprintf(stderr, "%s", shader_.messages().c_str());
-        return false;
-    }
     return timer_.init(*device_) == sf::Result::Ok &&
            device_->createSurface(desc, &surface_) == sf::Result::Ok;
 }
@@ -79,16 +74,56 @@ bool Pane::move(const Rect& rect) {
     return !resized || recover(sf::Result::SurfaceOutdated);
 }
 
-void Pane::updateShader() {
-    if (!shader_.update(*desc_.compiler) || !demo_) return;
-    shaderRejected_ = reloadDemo() != sf::Result::Ok;
+bool Pane::setDemo(const DemoOptions& options) {
+    device_->waitIdle();
+    if (demo_) demo_->shutdown(*device_);
+    shaders_.clear();
+    programs_.clear();
+    error_.clear();
+    demoWidth_ = 0;
+    demoHeight_ = 0;
+    demo_ = makeDemo(options);
+    if (!demo_ || demo_->init(*device_) != sf::Result::Ok) {
+        if (demo_) demo_->shutdown(*device_);
+        demo_ = nullptr;
+        error_ = "This demo can't run here";
+        return false;
+    }
+    for (const char* name : demo_->shaders()) {
+        shaders_.emplace_back().load(*desc_.compiler, desc_.backend, name);
+    }
+    applyShaders();
+    return messages().empty();
+}
+
+void Pane::updateShaders() {
+    bool changed = false;
+    for (LiveShader& shader : shaders_) changed = shader.update(*desc_.compiler) || changed;
+    if (changed) applyShaders();
+}
+
+void Pane::applyShaders() {
+    if (!demo_ || format_ == sf::Format::Unknown) return;
+    std::vector<sf::ShaderProgram> programs;
+    for (const LiveShader& shader : shaders_) {
+        // one that has never compiled
+        if (shader.program().entryPoints.empty()) return;
+        programs.push_back(shader.program());
+    }
+    device_->waitIdle();
+    error_.clear();
+    if (demo_->setShaders(*device_, {programs.data(), programs.size()}, format_) ==
+        sf::Result::Ok) {
+        programs_ = std::move(programs);
+    } else {
+        error_ = "The shader compiled, but the demo can't use it";
+    }
 }
 
 std::string Pane::messages() const {
-    if (shader_.messages().empty() && shaderRejected_) {
-        return "The shader compiled, but the demo can't use it";
-    }
-    return shader_.messages();
+    std::string text = error_;
+    for (const LiveShader& shader : shaders_) text += shader.messages();
+    return text;
 }
 
 bool Pane::setFormat(sf::Format format) {
@@ -100,24 +135,9 @@ bool Pane::setFormat(sf::Format format) {
         return false;
     }
     ui_.shutdown(*device_);
-    return ui_.init(*device_, program, format) == sf::Result::Ok && reloadDemo() == sf::Result::Ok;
-}
-
-sf::Result Pane::reloadDemo() {
-    std::unique_ptr<Demo> next = makeDemo(desc_.demo);
-    if (!next) return sf::Result::InvalidArgument;
-    sf::Result result = device_->waitIdle();
-    if (result == sf::Result::Ok) result = next->init(*device_, shader_.program(), format_);
-    if (result != sf::Result::Ok) {
-        next->shutdown(*device_);
-        return result;
-    }
-    if (demo_) demo_->shutdown(*device_);
-    demo_ = std::move(next);
-    program_ = shader_.program();
-    demoWidth_ = 0;
-    demoHeight_ = 0;
-    return sf::Result::Ok;
+    if (ui_.init(*device_, program, format) != sf::Result::Ok) return false;
+    applyShaders();
+    return true;
 }
 
 // restoring a minimised window needs a resize even though its size is the same
@@ -148,7 +168,8 @@ sf::Result Pane::record(const DemoFrame& frame, const ShaderParams& params, cons
     sf::SurfaceImage image;
     sf::Result result = device_->acquire(surface_, &image);
     if (result != sf::Result::Ok) return result;
-    if (image.width != demoWidth_ || image.height != demoHeight_) {
+    const bool ready = !programs_.empty();
+    if (ready && (image.width != demoWidth_ || image.height != demoHeight_)) {
         result = demo_->resize(*device_, image.width, image.height);
         if (result != sf::Result::Ok) return result;
         demoWidth_ = image.width;
@@ -157,21 +178,36 @@ sf::Result Pane::record(const DemoFrame& frame, const ShaderParams& params, cons
     const auto start = std::chrono::steady_clock::now();
     sf::CommandList* cmd = device_->beginCommands("pane");
     if (!cmd) return sf::Result::OutOfMemory;
-    const std::vector<uint8_t> bytes = params.pack(program_);
-    DemoTarget target;
-    target.texture = image.texture;
-    target.view = image.view;
-    target.width = image.width;
-    target.height = image.height;
-    target.params = {bytes.data(), bytes.size()};
-    target.timestamps = timer_.next();
-    demo_->record(*cmd, frame, target);
-
     sf::TextureBarrier barrier[1];
     barrier[0].texture = image.texture;
-    barrier[0].before = sf::Access::ColorTarget;
     barrier[0].after = sf::Access::ColorTarget;
-    cmd->barrier({}, barrier);
+    if (ready) {
+        std::vector<std::vector<uint8_t>> bytes;
+        bytes.reserve(programs_.size());
+        for (const sf::ShaderProgram& program : programs_) bytes.push_back(params.pack(program));
+        DemoTarget target;
+        target.texture = image.texture;
+        target.view = image.view;
+        target.width = image.width;
+        target.height = image.height;
+        target.params = {bytes.data(), bytes.size()};
+        target.timer = &timer_;
+        demo_->record(*cmd, frame, target);
+        barrier[0].before = sf::Access::ColorTarget;
+        cmd->barrier({}, barrier);
+    } else {
+        cmd->barrier({}, barrier);
+        sf::ColorAttachment colors[1];
+        colors[0].view = image.view;
+        colors[0].clear[3] = 1.0f;
+        sf::RenderPassDesc pass;
+        pass.name = "clear";
+        pass.colors = colors;
+        cmd->beginRenderPass(pass);
+        cmd->endRenderPass();
+        barrier[0].before = sf::Access::ColorTarget;
+        cmd->barrier({}, barrier);
+    }
     ui_.record(*device_, *cmd, ui, image.view, {rect_.x, rect_.y, image.width, image.height});
 
     barrier[0].after = sf::Access::Present;
@@ -193,9 +229,9 @@ bool Pane::present() {
     return recover(result);
 }
 
-bool Pane::renderImage(const DemoFrame& frame, uint32_t width, uint32_t height,
-                       const std::string& path) {
-    const std::unique_ptr<Demo> demo = makeDemo(desc_.demo);
+bool Pane::renderImage(const DemoOptions& options, const DemoFrame& frame, uint32_t width,
+                       uint32_t height, const std::string& path) {
+    const std::unique_ptr<Demo> demo = makeDemo(options);
     sf::Image image;
     if (!demo || renderDemoImage(*device_, *demo, *desc_.compiler, frame, width, height, &image) !=
                      sf::Result::Ok) {

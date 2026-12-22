@@ -20,5 +20,7 @@ private:
     uint32_t pushConstantNativeSlot_ = 0;
 };
 
+// empty if there's no entry point like that
 sameframe::ShaderCode shaderCode(const sameframe::ShaderProgram& program,
                                  sameframe::ShaderStage stage);
+sameframe::ShaderCode shaderCode(const sameframe::ShaderProgram& program, const char* name);

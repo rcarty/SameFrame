@@ -1,6 +1,7 @@
 #include "demo.h"
 
 #include <cstdio>
+#include <utility>
 #include <vector>
 
 #include "cube.h"
@@ -10,6 +11,8 @@
 namespace sf = sameframe;
 
 namespace {
+
+constexpr const char* kNames[] = {"cube", "triangle"};
 
 struct Readback {
     sf::Image* image = nullptr;
@@ -29,26 +32,39 @@ void onRead(sf::Result result, const void* data, uint64_t /*size*/, void* user) 
 
 }
 
+void Demo::startCamera(sf::OrbitController& orbit, sf::Camera& camera) const {
+    sf::lookAt(camera, sf::vec3(0.0f, -0.4f, -1.0f));
+    orbit.focus(camera, sf::vec3(0.0f, 0.0f, 0.0f), 8.0f);
+}
+
+sf::Result Demo::init(sf::Device& /*device*/) { return sf::Result::Ok; }
+
 sf::Result Demo::resize(sf::Device& /*device*/, uint32_t /*width*/, uint32_t /*height*/) {
     return sf::Result::Ok;
 }
 
-std::unique_ptr<Demo> makeDemo(const std::string& name) {
-    if (name == "cube") return std::make_unique<Cube>();
-    if (name == "triangle") return std::make_unique<Triangle>();
+sf::Span<const char* const> demoNames() { return kNames; }
+
+std::unique_ptr<Demo> makeDemo(const DemoOptions& options) {
+    if (options.name == "cube") return std::make_unique<Cube>();
+    if (options.name == "triangle") return std::make_unique<Triangle>();
     return nullptr;
 }
 
 sf::Result renderDemoImage(sf::Device& device, Demo& demo, sf::ShaderCompiler& compiler,
                            const DemoFrame& frame, uint32_t width, uint32_t height,
                            sf::Image* out) {
-    sf::ShaderProgram program;
-    std::string messages;
-    const bool compiled =
-        compiler.compile(device.caps().backend, demo.shader(), &program, &messages);
-    std::fprintf(stderr, "%s", messages.c_str());
-    if (!compiled) return sf::Result::InvalidArgument;
-    const std::vector<uint8_t> params = ShaderParams().pack(program);
+    std::vector<sf::ShaderProgram> programs;
+    std::vector<std::vector<uint8_t>> params;
+    for (const char* name : demo.shaders()) {
+        sf::ShaderProgram program;
+        std::string messages;
+        const bool compiled = compiler.compile(device.caps().backend, name, &program, &messages);
+        std::fprintf(stderr, "%s", messages.c_str());
+        if (!compiled) return sf::Result::InvalidArgument;
+        params.push_back(ShaderParams().pack(program));
+        programs.push_back(std::move(program));
+    }
 
     Readback readback;
     readback.width = width;
@@ -78,13 +94,18 @@ sf::Result renderDemoImage(sf::Device& device, Demo& demo, sf::ShaderCompiler& c
         result = device.createTextureView(viewDesc, &view);
     }
     if (result == sf::Result::Ok) result = device.createBuffer(bufferDesc, &buffer);
-    if (result == sf::Result::Ok) result = demo.init(device, program, textureDesc.format);
+    if (result == sf::Result::Ok) result = demo.init(device);
+    if (result == sf::Result::Ok) {
+        result = demo.setShaders(device, {programs.data(), programs.size()}, textureDesc.format);
+    }
     if (result == sf::Result::Ok) result = demo.resize(device, width, height);
     if (result == sf::Result::Ok) result = device.beginFrame();
     if (result == sf::Result::Ok) {
         sf::CommandList* cmd = device.beginCommands("headless");
         if (cmd) {
+            GpuTimer noTimer;
             DemoTarget target;
+            target.timer = &noTimer;
             target.texture = texture;
             target.view = view;
             target.width = width;

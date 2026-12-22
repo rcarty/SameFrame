@@ -3,6 +3,7 @@
 #include <memory>
 #include <string>
 #include <utility>
+#include <vector>
 
 #include "demo.h"
 #include "gpu_timer.h"
@@ -15,7 +16,6 @@
 struct PaneDesc {
     sameframe::Backend backend = sameframe::Backend::Vulkan;
     std::string adapter;
-    std::string demo;
     sameframe::ShaderCompiler* compiler = nullptr;
 };
 
@@ -36,30 +36,35 @@ public:
     bool draw(const DemoFrame& frame, const ShaderParams& params, const Ui& ui);
     bool present();
 
-    // picks up the shader when its file is saved
-    void updateShader();
+    // starts a demo, false if it can't run here
+    bool setDemo(const DemoOptions& options);
+    // picks up any shader that was saved
+    void updateShaders();
 
     // sawError() is only final after this, as some errors are about leaks
     void close();
 
-    bool renderImage(const DemoFrame& frame, uint32_t width, uint32_t height,
-                     const std::string& path);
+    bool renderImage(const DemoOptions& options, const DemoFrame& frame, uint32_t width,
+                     uint32_t height, const std::string& path);
 
     sameframe::Backend backend() const { return desc_.backend; }
     sameframe::Device& device() { return *device_; }
     const Rect& rect() const { return rect_; }
-    const sameframe::ShaderProgram& program() const { return program_; }
+    const Demo* demo() const { return demo_.get(); }
+    // the ones the demo is using
+    sameframe::Span<const sameframe::ShaderProgram> programs() const {
+        return {programs_.data(), programs_.size()};
+    }
     std::string messages() const;
     double cpuMilliseconds() const { return cpuMilliseconds_; }
-    double gpuMilliseconds() const { return timer_.milliseconds(); }
+    const GpuTimer& gpuTimer() const { return timer_; }
     bool sawError() const { return sawError_; }
 
 private:
     static void onLog(sameframe::LogLevel level, const char* message, void* user);
     static void onDevice(sameframe::Result result, sameframe::Device* device, void* user);
     bool setFormat(sameframe::Format format);
-    // keeps the old demo if the new one can't start
-    sameframe::Result reloadDemo();
+    void applyShaders();
     sameframe::Result record(const DemoFrame& frame, const ShaderParams& params, const Ui& ui);
     bool recover(sameframe::Result result);
 
@@ -67,9 +72,9 @@ private:
     sameframe::Device* device_ = nullptr;
     sameframe::Result deviceResult_ = sameframe::Result::NotReady;
     std::unique_ptr<Demo> demo_;
-    LiveShader shader_;
-    sameframe::ShaderProgram program_;  // the one the demo is using
-    bool shaderRejected_ = false;
+    std::vector<LiveShader> shaders_;
+    std::vector<sameframe::ShaderProgram> programs_;
+    std::string error_;
     UiRenderer ui_;
     GpuTimer timer_;
     double cpuMilliseconds_ = 0.0;

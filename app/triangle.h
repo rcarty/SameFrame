@@ -5,12 +5,13 @@
 
 class Triangle : public Demo {
 public:
-    const char* shader() const override { return "triangle"; }
-    sameframe::Result init(sameframe::Device& device, const sameframe::ShaderProgram& program,
-                           sameframe::Format format) override;
+    sameframe::Span<const char* const> shaders() const override;
+    sameframe::Result setShaders(sameframe::Device& device,
+                                 sameframe::Span<const sameframe::ShaderProgram> programs,
+                                 sameframe::Format format) override;
     void shutdown(sameframe::Device& device) override;
     void record(sameframe::CommandList& cmd, const DemoFrame& frame,
-                const DemoTarget& target) const override;
+                const DemoTarget& target) override;
 
 private:
     sameframe::PipelineHandle pipeline_;

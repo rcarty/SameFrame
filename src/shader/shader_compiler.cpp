@@ -240,6 +240,13 @@ struct ShaderCompiler::Impl {
     Slang::ComPtr<slang::IGlobalSession> global;
 };
 
+const ShaderEntryPoint* ShaderProgram::find(const char* name) const {
+    for (const ShaderEntryPoint& entry : entryPoints) {
+        if (entry.name == name) return &entry;
+    }
+    return nullptr;
+}
+
 const ShaderEntryPoint* ShaderProgram::find(ShaderStage stage) const {
     for (const ShaderEntryPoint& entry : entryPoints) {
         if (entry.stage == stage) return &entry;

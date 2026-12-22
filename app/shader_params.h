@@ -5,17 +5,23 @@
 
 #include "shader/shader_compiler.h"
 
-// the values behind a shader's params buffer
+// the values behind the params buffers of a demo's shaders, matched by name
 class ShaderParams {
 public:
     // keeps the value of anything whose name and type haven't changed
-    void reset(const sameframe::ShaderProgram& program);
+    void reset(sameframe::Span<const sameframe::ShaderProgram> programs);
     void drawUi();
 
     // laid out for this program, as offsets differ between backends
     std::vector<uint8_t> pack(const sameframe::ShaderProgram& program) const;
 
 private:
-    std::vector<sameframe::ShaderParam> params_;
-    std::vector<uint8_t> bytes_;
+    struct Value {
+        sameframe::ShaderParam param;
+        uint32_t bits[4] = {};
+    };
+
+    const Value* find(const sameframe::ShaderParam& param) const;
+
+    std::vector<Value> values_;
 };

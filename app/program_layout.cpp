@@ -2,6 +2,19 @@
 
 namespace sf = sameframe;
 
+namespace {
+
+sf::ShaderCode codeOf(const sf::ShaderEntryPoint* entry) {
+    sf::ShaderCode code;
+    if (entry) {
+        code.code = {entry->code.data(), entry->code.size()};
+        code.entryPoint = entry->name.c_str();
+    }
+    return code;
+}
+
+}
+
 sf::Result ProgramLayout::init(sf::Device& device, const sf::ShaderProgram& program) {
     pushConstantBytes_ = program.pushConstantBytes;
     pushConstantNativeSlot_ = program.pushConstantNativeSlot;
@@ -35,10 +48,9 @@ sf::PipelineLayout ProgramLayout::pipelineLayout() const {
 }
 
 sf::ShaderCode shaderCode(const sf::ShaderProgram& program, sf::ShaderStage stage) {
-    sf::ShaderCode code;
-    if (const sf::ShaderEntryPoint* entry = program.find(stage)) {
-        code.code = {entry->code.data(), entry->code.size()};
-        code.entryPoint = entry->name.c_str();
-    }
-    return code;
+    return codeOf(program.find(stage));
+}
+
+sf::ShaderCode shaderCode(const sf::ShaderProgram& program, const char* name) {
+    return codeOf(program.find(name));
 }

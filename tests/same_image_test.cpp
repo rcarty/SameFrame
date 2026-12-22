@@ -40,11 +40,12 @@ bool compare(const std::vector<sf::Device*>& devices, sf::ShaderCompiler& compil
              uint64_t number) {
     DemoFrame frame;
     frame.number = number;
-    sf::OrbitController().focus(frame.camera, sf::vec3(0.0f, 0.0f, 0.0f), 8.0f);
+    sf::OrbitController orbit;
+    orbit.focus(frame.camera, sf::vec3(0.0f, 0.0f, 0.0f), 8.0f);
 
     sf::Image first;
     for (sf::Device* device : devices) {
-        const std::unique_ptr<Demo> demo = makeDemo("cube");
+        const std::unique_ptr<Demo> demo = makeDemo({});
         sf::Image image;
         if (renderDemoImage(*device, *demo, compiler, frame, kWidth, kHeight, &image) !=
             sf::Result::Ok) {

@@ -47,6 +47,7 @@ struct ShaderProgram {
     std::vector<std::string> files;
 
     const ShaderEntryPoint* find(ShaderStage stage) const;
+    const ShaderEntryPoint* find(const char* name) const;
 };
 
 // use from one thread at a time

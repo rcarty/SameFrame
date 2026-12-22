@@ -3,8 +3,11 @@
 #include <cstdint>
 #include <memory>
 #include <string>
+#include <vector>
 
 #include "camera.h"
+#include "camera_controllers.h"
+#include "gpu_timer.h"
 #include "image/image.h"
 #include "sameframe/rhi.h"
 #include "shader/shader_compiler.h"
@@ -20,32 +23,44 @@ struct DemoTarget {
     sameframe::TextureViewHandle view;
     uint32_t width = 0;
     uint32_t height = 0;
-    sameframe::Span<const uint8_t> params;
-    sameframe::PassTimestamps timestamps;
+    sameframe::Span<const std::vector<uint8_t>> params;  // one for each shader file
+    GpuTimer* timer = nullptr;
+};
+
+struct DemoOptions {
+    std::string name = "cube";
+    std::string scene;
 };
 
 class Demo {
 public:
     virtual ~Demo() = default;
 
-    // the name of its Slang file
-    virtual const char* shader() const = 0;
+    // its Slang files, which all reload when saved
+    virtual sameframe::Span<const char* const> shaders() const = 0;
+    virtual void startCamera(sameframe::OrbitController& orbit, sameframe::Camera& camera) const;
 
-    virtual sameframe::Result init(sameframe::Device& device,
-                                   const sameframe::ShaderProgram& program,
-                                   sameframe::Format format) = 0;
+    // makes what doesn't depend on shaders, outside a frame so it can submit frames of its own
+    virtual sameframe::Result init(sameframe::Device& device);
+    // called again after a reload, and has to leave the old pipelines working if it fails
+    virtual sameframe::Result setShaders(sameframe::Device& device,
+                                         sameframe::Span<const sameframe::ShaderProgram> programs,
+                                         sameframe::Format format) = 0;
     // called before the first record() and whenever the target's size changes
     virtual sameframe::Result resize(sameframe::Device& device, uint32_t width, uint32_t height);
     // also cleans up after a failed init()
     virtual void shutdown(sameframe::Device& device) = 0;
 
+    // the picture only depends on the frame and params, so a sim catches up or starts again
     // leaves the target in Access::ColorTarget
     virtual void record(sameframe::CommandList& cmd, const DemoFrame& frame,
-                        const DemoTarget& target) const = 0;
+                        const DemoTarget& target) = 0;
 };
 
+sameframe::Span<const char* const> demoNames();
+
 // null if there's no demo with that name
-std::unique_ptr<Demo> makeDemo(const std::string& name);
+std::unique_ptr<Demo> makeDemo(const DemoOptions& options);
 
 sameframe::Result renderDemoImage(sameframe::Device& device, Demo& demo,
                                   sameframe::ShaderCompiler& compiler, const DemoFrame& frame,

@@ -116,7 +116,7 @@ void testReload(sf::Backend backend, const std::string& shaderDir) {
         return;
     }
     ShaderParams params;
-    params.reset(program);
+    params.reset({&program, 1});
     check(valueOf<float>(params, program, "size") == 0.5f &&
               valueOf<float>(params, program, "tint", 1) == 0.5f,
           "defaults");
@@ -137,7 +137,7 @@ void testReload(sf::Backend backend, const std::string& shaderDir) {
                   "[Range(0, 1, 0.1)] float fresh; [Range(0, 2, 1.5)] float size;");
     write(folder / "live.slang", moved);
     check(shader.update(compiler) && shader.messages().empty(), "a fixed file recovers");
-    params.reset(program);
+    params.reset({&program, 1});
     check(valueOf<float>(params, program, "fresh") == 0.1f, "a new value starts at its default");
     check(valueOf<float>(params, program, "size") == 0.5f, "an old value is kept when it moves");
     std::filesystem::remove_all(folder, error);
@@ -254,7 +254,7 @@ void testDraw(sf::Device& device, const std::string& shaderDir) {
         param.value[1] = 1.0f;
         fake.params = {param};
         ShaderParams params;
-        params.reset(fake);
+        params.reset({&fake, 1});
         sf::Image left;
         sf::Image right;
         // the font texture grows as new letters turn up

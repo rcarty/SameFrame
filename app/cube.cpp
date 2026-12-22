@@ -2,30 +2,50 @@
 
 #include <cstdint>
 #include <cstring>
+#include <utility>
 
 namespace sf = sameframe;
 
 namespace {
 
+constexpr const char* kShaders[] = {"cube"};
 constexpr uint64_t kFramesPerTurn = 600;
 
 }
 
-sf::Result Cube::init(sf::Device& device, const sf::ShaderProgram& program, sf::Format format) {
+sf::Span<const char* const> Cube::shaders() const { return kShaders; }
+
+sf::Result Cube::setShaders(sf::Device& device, sf::Span<const sf::ShaderProgram> programs,
+                            sf::Format format) {
+    Pipeline next;
+    const sf::Result result = create(device, programs[0], format, &next);
+    destroy(device, result == sf::Result::Ok ? pipeline_ : next);
+    if (result == sf::Result::Ok) pipeline_ = std::move(next);
+    return result;
+}
+
+void Cube::destroy(sf::Device& device, Pipeline& pipeline) {
+    device.destroy(pipeline.handle);
+    device.destroy(pipeline.group);
+    pipeline.layout.shutdown(device);
+}
+
+sf::Result Cube::create(sf::Device& device, const sf::ShaderProgram& program, sf::Format format,
+                        Pipeline* out) {
     if (program.groups.size() != 1 || program.paramsBytes == 0 ||
         program.pushConstantBytes != sizeof(sf::Mat4)) {
         return sf::Result::InvalidArgument;
     }
-    sf::Result result = layout_.init(device, program);
+    sf::Result result = out->layout.init(device, program);
     if (result != sf::Result::Ok) return result;
     sf::BindGroupEntry entries[1];
     entries[0].buffer = device.transientBuffer();
     entries[0].size = program.paramsBytes;
     sf::BindGroupDesc group;
     group.name = "cube";
-    group.layout = layout_.group(0);
+    group.layout = out->layout.group(0);
     group.entries = entries;
-    result = device.createBindGroup(group, &group_);
+    result = device.createBindGroup(group, &out->group);
     if (result != sf::Result::Ok) return result;
 
     sf::ColorTargetState targets[1];
@@ -34,12 +54,12 @@ sf::Result Cube::init(sf::Device& device, const sf::ShaderProgram& program, sf::
     desc.name = "cube";
     desc.vertex = shaderCode(program, sf::ShaderStage::Vertex);
     desc.fragment = shaderCode(program, sf::ShaderStage::Fragment);
-    desc.layout = layout_.pipelineLayout();
+    desc.layout = out->layout.pipelineLayout();
     desc.colorTargets = targets;
     desc.depthFormat = sf::Format::Depth32Float;
     desc.depthWrite = true;
     desc.depthCompare = sf::CompareOp::Greater;
-    return device.createRenderPipeline(desc, &pipeline_);
+    return device.createRenderPipeline(desc, &out->handle);
 }
 
 sf::Result Cube::resize(sf::Device& device, uint32_t width, uint32_t height) {
@@ -65,15 +85,13 @@ void Cube::destroyDepth(sf::Device& device) {
 
 void Cube::shutdown(sf::Device& device) {
     destroyDepth(device);
-    device.destroy(pipeline_);
-    device.destroy(group_);
+    destroy(device, pipeline_);
     pipeline_ = {};
-    group_ = {};
-    layout_.shutdown(device);
 }
 
-void Cube::record(sf::CommandList& cmd, const DemoFrame& frame, const DemoTarget& target) const {
-    const sf::TransientAlloc params = cmd.allocTransient(target.params.count);
+void Cube::record(sf::CommandList& cmd, const DemoFrame& frame, const DemoTarget& target) {
+    const std::vector<uint8_t>& values = target.params[0];
+    const sf::TransientAlloc params = cmd.allocTransient(values.size());
     sf::TextureBarrier toTarget[2];
     toTarget[0].texture = target.texture;
     toTarget[0].after = sf::Access::ColorTarget;
@@ -90,7 +108,7 @@ void Cube::record(sf::CommandList& cmd, const DemoFrame& frame, const DemoTarget
     sf::RenderPassDesc pass;
     pass.name = "cube";
     pass.colors = colors;
-    pass.timestamps = target.timestamps;
+    pass.timestamps = target.timer->pass(pass.name);
     pass.depth.view = depthView_;
     cmd.beginRenderPass(pass);
 
@@ -101,10 +119,10 @@ void Cube::record(sf::CommandList& cmd, const DemoFrame& frame, const DemoTarget
     const sf::Mat4 clipFromGrid =
         sf::cameraMatrices(frame.camera, aspect).viewProj * sf::toMat4(spin);
     if (params.cpu) {
-        std::memcpy(params.cpu, target.params.data, target.params.count);
-        cmd.setPipeline(pipeline_);
+        std::memcpy(params.cpu, values.data(), values.size());
+        cmd.setPipeline(pipeline_.handle);
         const uint32_t offsets[] = {static_cast<uint32_t>(params.offset)};
-        cmd.setBindGroup(0, group_, offsets);
+        cmd.setBindGroup(0, pipeline_.group, offsets);
         cmd.setPushConstants(&clipFromGrid, sizeof(clipFromGrid));
         sf::DrawArgs args;
         args.vertexCount = 36;

@@ -1,10 +1,12 @@
 #include "gpu_timer.h"
 
+#include <utility>
+
 namespace sf = sameframe;
 
 namespace {
 
-constexpr uint32_t kSlots = 4;
+constexpr uint32_t kMaxPasses = 32;
 
 }
 
@@ -14,8 +16,13 @@ double smoothed(double average, double latest) {
 }
 
 sf::Result GpuTimer::init(sf::Device& device) {
+    for (size_t i = 0; i < slots_.size(); ++i) {
+        slots_[i].timer = this;
+        slots_[i].first = static_cast<uint32_t>(i) * kMaxPasses * 2;
+    }
     if (!sf::hasAny(device.caps().features, sf::Feature::Timestamps)) return sf::Result::Ok;
-    return device.createTimestampHeap(kSlots * 2, &heap_);
+    return device.createTimestampHeap(static_cast<uint32_t>(slots_.size()) * kMaxPasses * 2,
+                                      &heap_);
 }
 
 void GpuTimer::shutdown(sf::Device& device) {
@@ -25,25 +32,50 @@ void GpuTimer::shutdown(sf::Device& device) {
     heap_ = {};
 }
 
-sf::PassTimestamps GpuTimer::next() const {
+sf::PassTimestamps GpuTimer::pass(const char* name) {
     sf::PassTimestamps timestamps;
+    Slot& slot = slots_[slot_];
+    if (!heap_ || slot.names.size() == kMaxPasses) return timestamps;
     timestamps.heap = heap_;
-    timestamps.beginIndex = slot_ * 2;
-    timestamps.endIndex = slot_ * 2 + 1;
+    timestamps.beginIndex = slot.first + static_cast<uint32_t>(slot.names.size()) * 2;
+    timestamps.endIndex = timestamps.beginIndex + 1;
+    slot.names.emplace_back(name);
     return timestamps;
 }
 
 void GpuTimer::read(sf::Device& device) {
-    if (!heap_) return;
-    device.readTimestamps(heap_, slot_ * 2, 2, onRead, this);
-    slot_ = (slot_ + 1) % kSlots;
+    Slot& slot = slots_[slot_];
+    if (slot.names.empty()) return;
+    device.readTimestamps(heap_, slot.first, static_cast<uint32_t>(slot.names.size()) * 2, onRead,
+                          &slot);
+    slot_ = (slot_ + 1) % slots_.size();
+    slots_[slot_].names.clear();
+}
+
+double GpuTimer::total() const {
+    double sum = 0.0;
+    for (const PassTime& pass : passes_) sum += pass.milliseconds;
+    return sum;
+}
+
+double GpuTimer::previous(const std::string& name) const {
+    for (const PassTime& pass : passes_) {
+        if (pass.name == name) return pass.milliseconds;
+    }
+    return 0.0;
 }
 
 void GpuTimer::onRead(sf::Result result, const void* data, uint64_t size, void* user) {
-    if (result != sf::Result::Ok || size != 2 * sizeof(uint64_t)) return;
+    const auto* slot = static_cast<const Slot*>(user);
+    if (result != sf::Result::Ok || size != slot->names.size() * 2 * sizeof(uint64_t)) return;
     const auto* times = static_cast<const uint64_t*>(data);
-    if (times[1] < times[0]) return;
-    auto* timer = static_cast<GpuTimer*>(user);
-    timer->milliseconds_ =
-        smoothed(timer->milliseconds_, static_cast<double>(times[1] - times[0]) / 1e6);
+    std::vector<PassTime> passes;
+    for (size_t i = 0; i < slot->names.size(); ++i) {
+        const uint64_t begin = times[i * 2];
+        const uint64_t end = times[i * 2 + 1];
+        const double latest = end > begin ? static_cast<double>(end - begin) / 1e6 : 0.0;
+        const std::string& name = slot->names[i];
+        passes.push_back({name, smoothed(slot->timer->previous(name), latest)});
+    }
+    slot->timer->passes_ = std::move(passes);
 }
