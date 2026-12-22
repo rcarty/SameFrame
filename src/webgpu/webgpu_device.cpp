@@ -191,7 +191,9 @@ void WebgpuDevice::requestAdapter(Startup* startup) {
 bool WebgpuDevice::acceptAdapter(WGPUAdapter adapter, const Startup& startup) {
     WGPUAdapterInfo info = WGPU_ADAPTER_INFO_INIT;
     if (wgpuAdapterGetInfo(adapter, &info) != WGPUStatus_Success) return false;
-    const bool matches = adapterName(info).find(startup.adapterName) != std::string::npos;
+    // Dawn's null adapter draws nothing, and turns up when there's no driver
+    const bool matches = info.backendType != WGPUBackendType_Null &&
+                         adapterName(info).find(startup.adapterName) != std::string::npos;
     if (matches) {
         adapter_ = adapter;
         fillCaps(info);
