@@ -30,7 +30,14 @@ FetchContent_Declare(vma
   GIT_SHALLOW ON
   SYSTEM)
 
-FetchContent_MakeAvailable(sdl3 vulkan_headers volk vma)
+# no CMake of its own
+FetchContent_Declare(imgui
+  GIT_REPOSITORY https://github.com/ocornut/imgui.git
+  GIT_TAG v1.93.1
+  GIT_SHALLOW ON
+  SYSTEM)
+
+FetchContent_MakeAvailable(sdl3 vulkan_headers volk vma imgui)
 
 if(WIN32)
   # a nuget package is a zip

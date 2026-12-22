@@ -52,12 +52,13 @@ int main(int argc, char** argv) {
     if (!created.device) return 1;
     std::printf("%s on %s\n", backendName(desc.backend), created.device->caps().adapterName);
 
+    sf::ShaderCompiler compiler(argv[1]);
     bool ok = true;
     // more frames than are in flight, so slots get reused
     for (int run = 0; run < 5; ++run) {
         sf::Image image;
         Triangle triangle;
-        if (renderDemoImage(*created.device, triangle, argv[1], {}, kSize, kSize, &image) !=
+        if (renderDemoImage(*created.device, triangle, compiler, {}, kSize, kSize, &image) !=
             sf::Result::Ok) {
             ok = false;
             break;

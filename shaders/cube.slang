@@ -1,3 +1,19 @@
+import ui;
+
+struct Params
+{
+    [Range(0.1, 0.6, 0.4)] float size;
+    [Range(0.5, 3, 1.2)] float spacing;
+    [Range(0, 1, 0.25)] float shading;
+    [Color(1, 1, 1)] float3 tint;
+};
+
+struct Cubes
+{
+    ConstantBuffer<Params> params;
+};
+ParameterBlock<Cubes> cubes;
+
 struct Push
 {
     float4x4 clipFromGrid;
@@ -26,9 +42,11 @@ VertexOutput vertexMain(uint id : SV_VertexID, uint instance : SV_InstanceID)
     float3 local = normal + u * corner.x + v * corner.y;
     float3 cell = float3(instance % 3, instance / 3 % 3, instance / 9);
 
+    Params params = cubes.params;
+    float light = lerp(1.0, dot(normal, float3(0.3, 0.8, 0.5)), params.shading);
     VertexOutput output;
-    output.position = mul(push.clipFromGrid, float4((cell - 1.0) * 1.2 + local * 0.4, 1));
-    output.color = (0.15 + 0.4 * cell) * (0.75 + 0.25 * dot(normal, float3(0.3, 0.8, 0.5)));
+    output.position = mul(push.clipFromGrid, float4((cell - 1.0) * params.spacing + local * params.size, 1));
+    output.color = (0.15 + 0.4 * cell) * light * params.tint;
     return output;
 }
 

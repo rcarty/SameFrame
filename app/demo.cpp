@@ -1,6 +1,10 @@
 #include "demo.h"
 
+#include <cstdio>
+#include <vector>
+
 #include "cube.h"
+#include "shader_params.h"
 #include "triangle.h"
 
 namespace sf = sameframe;
@@ -35,9 +39,17 @@ std::unique_ptr<Demo> makeDemo(const std::string& name) {
     return nullptr;
 }
 
-sf::Result renderDemoImage(sf::Device& device, Demo& demo, const std::string& shaderDir,
+sf::Result renderDemoImage(sf::Device& device, Demo& demo, sf::ShaderCompiler& compiler,
                            const DemoFrame& frame, uint32_t width, uint32_t height,
                            sf::Image* out) {
+    sf::ShaderProgram program;
+    std::string messages;
+    const bool compiled =
+        compiler.compile(device.caps().backend, demo.shader(), &program, &messages);
+    std::fprintf(stderr, "%s", messages.c_str());
+    if (!compiled) return sf::Result::InvalidArgument;
+    const std::vector<uint8_t> params = ShaderParams().pack(program);
+
     Readback readback;
     readback.width = width;
     readback.height = height;
@@ -66,13 +78,19 @@ sf::Result renderDemoImage(sf::Device& device, Demo& demo, const std::string& sh
         result = device.createTextureView(viewDesc, &view);
     }
     if (result == sf::Result::Ok) result = device.createBuffer(bufferDesc, &buffer);
-    if (result == sf::Result::Ok) result = demo.init(device, shaderDir, textureDesc.format);
+    if (result == sf::Result::Ok) result = demo.init(device, program, textureDesc.format);
     if (result == sf::Result::Ok) result = demo.resize(device, width, height);
     if (result == sf::Result::Ok) result = device.beginFrame();
     if (result == sf::Result::Ok) {
         sf::CommandList* cmd = device.beginCommands("headless");
         if (cmd) {
-            demo.record(*cmd, frame, {texture, view, width, height});
+            DemoTarget target;
+            target.texture = texture;
+            target.view = view;
+            target.width = width;
+            target.height = height;
+            target.params = {params.data(), params.size()};
+            demo.record(*cmd, frame, target);
             sf::TextureBarrier toCopy[1];
             toCopy[0].texture = texture;
             toCopy[0].before = sf::Access::ColorTarget;

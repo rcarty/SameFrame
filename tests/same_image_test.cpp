@@ -36,7 +36,8 @@ bool looksRight(const sf::Image& image) {
     return corner[0] == 13 && corner[2] == 20 && middle[0] + middle[1] + middle[2] > 100;
 }
 
-bool compare(const std::vector<sf::Device*>& devices, const char* shaderDir, uint64_t number) {
+bool compare(const std::vector<sf::Device*>& devices, sf::ShaderCompiler& compiler,
+             uint64_t number) {
     DemoFrame frame;
     frame.number = number;
     sf::OrbitController().focus(frame.camera, sf::vec3(0.0f, 0.0f, 0.0f), 8.0f);
@@ -45,7 +46,7 @@ bool compare(const std::vector<sf::Device*>& devices, const char* shaderDir, uin
     for (sf::Device* device : devices) {
         const std::unique_ptr<Demo> demo = makeDemo("cube");
         sf::Image image;
-        if (renderDemoImage(*device, *demo, shaderDir, frame, kWidth, kHeight, &image) !=
+        if (renderDemoImage(*device, *demo, compiler, frame, kWidth, kHeight, &image) !=
             sf::Result::Ok) {
             return false;
         }
@@ -97,7 +98,8 @@ int main(int argc, char** argv) {
     }
     const bool skipped = ok && devices.size() < 2;
     if (!skipped) {
-        for (const uint64_t number : {0u, 75u, 310u}) ok = ok && compare(devices, argv[1], number);
+        sf::ShaderCompiler compiler(argv[1]);
+        for (const uint64_t number : {0u, 75u, 310u}) ok = ok && compare(devices, compiler, number);
     }
     for (sf::Device* device : devices) sf::destroyDevice(device);
     if (skipped) return kSkipped;

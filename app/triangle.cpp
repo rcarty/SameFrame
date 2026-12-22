@@ -1,27 +1,16 @@
 #include "triangle.h"
 
-#include <vector>
-
-#include "backend.h"
+#include "program_layout.h"
 
 namespace sf = sameframe;
 
-sf::Result Triangle::init(sf::Device& device, const std::string& shaderDir, sf::Format format) {
-    std::vector<uint8_t> vertex;
-    std::vector<uint8_t> fragment;
-    const sf::Backend backend = device.caps().backend;
-    if (!readShader(backend, shaderDir, "triangle.vertexMain", &vertex) ||
-        !readShader(backend, shaderDir, "triangle.fragmentMain", &fragment)) {
-        return sf::Result::InvalidArgument;
-    }
+sf::Result Triangle::init(sf::Device& device, const sf::ShaderProgram& program, sf::Format format) {
     sf::ColorTargetState targets[1];
     targets[0].format = format;
     sf::RenderPipelineDesc desc;
     desc.name = "triangle";
-    desc.vertex.code = {vertex.data(), vertex.size()};
-    desc.vertex.entryPoint = "vertexMain";
-    desc.fragment.code = {fragment.data(), fragment.size()};
-    desc.fragment.entryPoint = "fragmentMain";
+    desc.vertex = shaderCode(program, sf::ShaderStage::Vertex);
+    desc.fragment = shaderCode(program, sf::ShaderStage::Fragment);
     desc.colorTargets = targets;
     return device.createRenderPipeline(desc, &pipeline_);
 }
@@ -47,6 +36,7 @@ void Triangle::record(sf::CommandList& cmd, const DemoFrame& /*frame*/,
     sf::RenderPassDesc pass;
     pass.name = "triangle";
     pass.colors = colors;
+    pass.timestamps = target.timestamps;
     cmd.beginRenderPass(pass);
     cmd.setPipeline(pipeline_);
     sf::DrawArgs args;

@@ -1,9 +1,7 @@
 #include "cube.h"
 
 #include <cstdint>
-#include <vector>
-
-#include "backend.h"
+#include <cstring>
 
 namespace sf = sameframe;
 
@@ -13,23 +11,30 @@ constexpr uint64_t kFramesPerTurn = 600;
 
 }
 
-sf::Result Cube::init(sf::Device& device, const std::string& shaderDir, sf::Format format) {
-    std::vector<uint8_t> vertex;
-    std::vector<uint8_t> fragment;
-    const sf::Backend backend = device.caps().backend;
-    if (!readShader(backend, shaderDir, "cube.vertexMain", &vertex) ||
-        !readShader(backend, shaderDir, "cube.fragmentMain", &fragment)) {
+sf::Result Cube::init(sf::Device& device, const sf::ShaderProgram& program, sf::Format format) {
+    if (program.groups.size() != 1 || program.paramsBytes == 0 ||
+        program.pushConstantBytes != sizeof(sf::Mat4)) {
         return sf::Result::InvalidArgument;
     }
+    sf::Result result = layout_.init(device, program);
+    if (result != sf::Result::Ok) return result;
+    sf::BindGroupEntry entries[1];
+    entries[0].buffer = device.transientBuffer();
+    entries[0].size = program.paramsBytes;
+    sf::BindGroupDesc group;
+    group.name = "cube";
+    group.layout = layout_.group(0);
+    group.entries = entries;
+    result = device.createBindGroup(group, &group_);
+    if (result != sf::Result::Ok) return result;
+
     sf::ColorTargetState targets[1];
     targets[0].format = format;
     sf::RenderPipelineDesc desc;
     desc.name = "cube";
-    desc.vertex.code = {vertex.data(), vertex.size()};
-    desc.vertex.entryPoint = "vertexMain";
-    desc.fragment.code = {fragment.data(), fragment.size()};
-    desc.fragment.entryPoint = "fragmentMain";
-    desc.layout.pushConstantBytes = sizeof(sf::Mat4);
+    desc.vertex = shaderCode(program, sf::ShaderStage::Vertex);
+    desc.fragment = shaderCode(program, sf::ShaderStage::Fragment);
+    desc.layout = layout_.pipelineLayout();
     desc.colorTargets = targets;
     desc.depthFormat = sf::Format::Depth32Float;
     desc.depthWrite = true;
@@ -61,10 +66,14 @@ void Cube::destroyDepth(sf::Device& device) {
 void Cube::shutdown(sf::Device& device) {
     destroyDepth(device);
     device.destroy(pipeline_);
+    device.destroy(group_);
     pipeline_ = {};
+    group_ = {};
+    layout_.shutdown(device);
 }
 
 void Cube::record(sf::CommandList& cmd, const DemoFrame& frame, const DemoTarget& target) const {
+    const sf::TransientAlloc params = cmd.allocTransient(target.params.count);
     sf::TextureBarrier toTarget[2];
     toTarget[0].texture = target.texture;
     toTarget[0].after = sf::Access::ColorTarget;
@@ -81,6 +90,7 @@ void Cube::record(sf::CommandList& cmd, const DemoFrame& frame, const DemoTarget
     sf::RenderPassDesc pass;
     pass.name = "cube";
     pass.colors = colors;
+    pass.timestamps = target.timestamps;
     pass.depth.view = depthView_;
     cmd.beginRenderPass(pass);
 
@@ -90,11 +100,16 @@ void Cube::record(sf::CommandList& cmd, const DemoFrame& frame, const DemoTarget
     const float aspect = static_cast<float>(target.width) / static_cast<float>(target.height);
     const sf::Mat4 clipFromGrid =
         sf::cameraMatrices(frame.camera, aspect).viewProj * sf::toMat4(spin);
-    cmd.setPipeline(pipeline_);
-    cmd.setPushConstants(&clipFromGrid, sizeof(clipFromGrid));
-    sf::DrawArgs args;
-    args.vertexCount = 36;
-    args.instanceCount = 27;
-    cmd.draw(args);
+    if (params.cpu) {
+        std::memcpy(params.cpu, target.params.data, target.params.count);
+        cmd.setPipeline(pipeline_);
+        const uint32_t offsets[] = {static_cast<uint32_t>(params.offset)};
+        cmd.setBindGroup(0, group_, offsets);
+        cmd.setPushConstants(&clipFromGrid, sizeof(clipFromGrid));
+        sf::DrawArgs args;
+        args.vertexCount = 36;
+        args.instanceCount = 27;
+        cmd.draw(args);
+    }
     cmd.endRenderPass();
 }

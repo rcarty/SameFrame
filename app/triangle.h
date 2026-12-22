@@ -1,13 +1,12 @@
 #pragma once
 
-#include <string>
-
 #include "demo.h"
 #include "sameframe/rhi.h"
 
 class Triangle : public Demo {
 public:
-    sameframe::Result init(sameframe::Device& device, const std::string& shaderDir,
+    const char* shader() const override { return "triangle"; }
+    sameframe::Result init(sameframe::Device& device, const sameframe::ShaderProgram& program,
                            sameframe::Format format) override;
     void shutdown(sameframe::Device& device) override;
     void record(sameframe::CommandList& cmd, const DemoFrame& frame,

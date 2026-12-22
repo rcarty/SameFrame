@@ -1,5 +1,6 @@
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_main.h>
+#include <imgui.h>
 
 #include <algorithm>
 #include <cctype>
@@ -15,6 +16,9 @@
 #include "demo.h"
 #include "pane.h"
 #include "sameframe/rhi.h"
+#include "shader/shader_compiler.h"
+#include "shader_params.h"
+#include "ui.h"
 #include "window.h"
 
 namespace sf = sameframe;
@@ -38,6 +42,8 @@ struct App {
     SDL_Window* window = nullptr;
     sf::OrbitController orbit;
     DemoFrame frame;
+    ShaderParams params;
+    Ui ui;
     bool running = true;
 };
 
@@ -80,20 +86,15 @@ bool parseOptions(int argc, char** argv, Options* out) {
     return true;
 }
 
-std::string shaderDirectory() {
-    const char* base = SDL_GetBasePath();
-    return std::string(base ? base : "") + "shaders";
-}
-
-bool createPanes(const Options& options, Panes* out) {
+bool createPanes(const Options& options, sf::ShaderCompiler& compiler, Panes* out) {
     std::vector<sf::Backend> backends = options.backends;
     if (backends.empty()) {
         const sf::Span<const sf::Backend> compiled = sf::compiledBackends();
         backends.assign(compiled.begin(), compiled.end());
     }
     for (const sf::Backend backend : backends) {
-        auto pane = std::make_unique<Pane>(
-            PaneDesc{backend, options.adapter, options.demo, shaderDirectory()});
+        auto pane =
+            std::make_unique<Pane>(PaneDesc{backend, options.adapter, options.demo, &compiler});
         const sf::Result result = pane->createDevice();
         if (result == sf::Result::Unsupported && options.backends.empty()) {
             std::fprintf(stderr, "skipping %s, it doesn't work here\n", backendName(backend));
@@ -159,6 +160,7 @@ void moveCamera(App& app, const SDL_Event& event) {
 
 void handleEvent(App& app, const SDL_Event& event) {
     if (event.type == SDL_EVENT_QUIT) app.running = false;
+    if (app.ui.handleEvent(event)) return;
     if (event.type == SDL_EVENT_KEY_DOWN && event.key.key == SDLK_ESCAPE) app.running = false;
     moveCamera(app, event);
 }
@@ -172,13 +174,41 @@ std::string windowTitle(const Panes& panes) {
     return title;
 }
 
+void drawPanel(const Panes& panes, ShaderParams& params) {
+    ImGui::SetNextWindowPos({10, 10}, ImGuiCond_FirstUseEver);
+    ImGui::Begin("SameFrame", nullptr, ImGuiWindowFlags_AlwaysAutoResize);
+    if (ImGui::BeginTable("times", 3)) {
+        ImGui::TableSetupColumn("ms per frame");
+        ImGui::TableSetupColumn("CPU");
+        ImGui::TableSetupColumn("GPU");
+        ImGui::TableHeadersRow();
+        for (const auto& pane : panes) {
+            ImGui::TableNextColumn();
+            ImGui::TextUnformatted(backendName(pane->backend()));
+            ImGui::TableNextColumn();
+            ImGui::Text("%.3f", pane->cpuMilliseconds());
+            ImGui::TableNextColumn();
+            ImGui::Text("%.3f", pane->gpuMilliseconds());
+        }
+        ImGui::EndTable();
+    }
+    params.drawUi();
+    for (const auto& pane : panes) {
+        const std::string messages = pane->messages();
+        if (messages.empty()) continue;
+        ImGui::SeparatorText(backendName(pane->backend()));
+        ImGui::TextUnformatted(messages.c_str());
+    }
+    ImGui::End();
+}
+
 bool drawPanes(const Panes& panes, const App& app) {
     bool ok = true;
     for (size_t i = 0; i < panes.size(); ++i) {
         const Rect rect = paneRect(app.window, i, panes.size());
         if (rect != panes[i]->rect()) ok = panes[i]->move(rect) && ok;
     }
-    for (const auto& pane : panes) ok = ok && pane->draw(app.frame);
+    for (const auto& pane : panes) ok = ok && pane->draw(app.frame, app.params, app.ui);
     for (const auto& pane : panes) ok = pane->present() && ok;
     return ok;
 }
@@ -193,8 +223,11 @@ bool runLoop(App& app, const Panes& panes, int frameLimit) {
             continue;
         }
 
-        // the UI frame starts here
-
+        for (const auto& pane : panes) pane->updateShader();
+        app.params.reset(panes[0]->program());
+        app.ui.beginFrame();
+        drawPanel(panes, app.params);
+        app.ui.endFrame();
         if (!drawPanes(panes, app)) return false;
         ++app.frame.number;
     }
@@ -221,8 +254,9 @@ int main(int argc, char** argv) {
     sf::lookAt(app.frame.camera, sf::vec3(0.0f, -0.4f, -1.0f));
     app.orbit.focus(app.frame.camera, sf::vec3(0.0f, 0.0f, 0.0f), 8.0f);
 
+    sf::ShaderCompiler compiler(SAMEFRAME_SHADER_DIR);
     Panes panes;
-    bool ok = createPanes(options, &panes);
+    bool ok = createPanes(options, compiler, &panes);
     if (ok && !options.image.empty()) {
         ok = writeImages(panes, app.frame, options.image);
     } else if (ok) {
@@ -235,7 +269,8 @@ int main(int argc, char** argv) {
         }
         if (app.window) {
             SDL_SetWindowMinimumSize(app.window, 320, 180);
-            ok = openPanes(app.window, panes) && runLoop(app, panes, options.frames);
+            ok = openPanes(app.window, panes) && app.ui.init(app.window) &&
+                 runLoop(app, panes, options.frames);
         } else {
             std::fprintf(stderr, "can't open a window: %s\n", SDL_GetError());
             ok = false;
@@ -245,6 +280,7 @@ int main(int argc, char** argv) {
         pane->close();
         ok = ok && !pane->sawError();
     }
+    app.ui.shutdown();
     SDL_DestroyWindow(app.window);
     SDL_Quit();
     return ok ? 0 : 1;

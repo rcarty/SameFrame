@@ -6,7 +6,7 @@ It's early days. So far it spins a grid of cubes with Vulkan, WebGPU and, on Win
 
 ## Setup
 
-You need the [Vulkan SDK](https://vulkan.lunarg.com/sdk/home) (it includes the Slang compiler), CMake 3.25, Ninja, a C++17 compiler, clang-format and clang-tidy. On Windows all but the SDK come with Visual Studio, and `tools\vsdev` puts them on the PATH for one command, such as `tools\vsdev cmake --preset debug`.
+You need the [Vulkan SDK](https://vulkan.lunarg.com/sdk/home) for its error checking, CMake 3.25, Ninja, a C++17 compiler, clang-format and clang-tidy. On Windows all but the SDK come with Visual Studio, and `tools\vsdev` puts them on the PATH for one command, such as `tools\vsdev cmake --preset debug`.
 
 ```sh
 git config core.hooksPath .githooks   # once per clone, checks each push
@@ -17,6 +17,8 @@ build/debug/sameframe
 ```
 
 Each backend gets its own pane, and they all draw the same frame with the same camera. Drag with the left mouse button to orbit, drag with the right to pan, and scroll to zoom.
+
+Save a file in `shaders` while it runs and every pane picks it up. If it doesn't compile, the panel shows why and the last good one stays. Values in a shader's `params` buffer become sliders, set up with `[Range(min, max, default)]` and `[Color(r, g, b)]` as in [cube.slang](shaders/cube.slang). The panel also times each backend.
 
 - `--backend vulkan,d3d12` picks which ones to show, and `--backend vulkan` shows just one.
 - `--demo triangle` draws one triangle instead.
