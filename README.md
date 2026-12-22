@@ -2,7 +2,7 @@
 
 A graphics testbed that draws the same frame through Vulkan, D3D12, WebGPU and Metal, side by side, so the APIs can be compared. Shaders are written once in Slang.
 
-It's early days. So far it draws one triangle, with Vulkan. Start with [the RHI header](include/sameframe/rhi.h).
+It's early days. So far it draws one triangle, with Vulkan, or D3D12 on Windows. Start with [the RHI header](include/sameframe/rhi.h).
 
 ## Setup
 
@@ -16,7 +16,7 @@ ctest --test-dir build/debug
 build/debug/sameframe
 ```
 
-`sameframe --image out.png` writes one frame to a file instead of opening a window. `image_compare a.png b.png --heat-map diff.png` compares two images.
+`--backend d3d12` picks D3D12. `sameframe --image out.png` writes one frame to a file instead of opening a window. `image_compare a.png b.png --heat-map diff.png` compares two images.
 
 ## Licence
 

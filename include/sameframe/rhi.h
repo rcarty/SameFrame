@@ -472,6 +472,7 @@ static_assert(sizeof(DrawArgs) == 16 && sizeof(DrawIndexedArgs) == 20 && sizeof(
 // use one per thread, it has no locks
 class CommandList {
 public:
+    // offsets and size are multiples of 4, and the buffers must differ
     virtual void copyBuffer(BufferHandle dst, uint64_t dstOffset, BufferHandle src,
                             uint64_t srcOffset, uint64_t size) = 0;
     virtual void copyBufferToTexture(const BufferTextureCopy& copy) = 0;

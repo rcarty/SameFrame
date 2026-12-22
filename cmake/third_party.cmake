@@ -31,3 +31,18 @@ FetchContent_Declare(vma
   SYSTEM)
 
 FetchContent_MakeAvailable(sdl3 vulkan_headers volk vma)
+
+if(WIN32)
+  # a nuget package is a zip
+  FetchContent_Declare(agility_sdk
+    URL https://api.nuget.org/v3-flatcontainer/microsoft.direct3d.d3d12/1.621.0/microsoft.direct3d.d3d12.1.621.0.nupkg
+    URL_HASH SHA256=560fb6b1904812529fb505a71840674ec1f34bbe48fba47729170370cdaf0141
+    DOWNLOAD_NAME agility_sdk.zip)
+  # only its source file is used, as its own CMake can't see the Agility SDK
+  FetchContent_Declare(d3d12ma
+    GIT_REPOSITORY https://github.com/GPUOpen-LibrariesAndSDKs/D3D12MemoryAllocator.git
+    GIT_TAG v3.3.1
+    GIT_SHALLOW ON
+    SOURCE_SUBDIR include)
+  FetchContent_MakeAvailable(agility_sdk d3d12ma)
+endif()

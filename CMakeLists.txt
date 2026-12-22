@@ -12,6 +12,9 @@ string(REPLACE "/EHsc" "" CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS}")
 option(SAMEFRAME_ASAN "Build with AddressSanitizer" OFF)
 
 set(SAMEFRAME_BACKENDS vulkan)
+if(WIN32)
+  list(APPEND SAMEFRAME_BACKENDS d3d12)
+endif()
 
 include(cmake/third_party.cmake)
 include(cmake/slang.cmake)
@@ -68,6 +71,29 @@ target_include_directories(sameframe_rhi PUBLIC include PRIVATE src)
 target_link_libraries(sameframe_rhi PRIVATE sameframe_vma)
 sameframe_options(sameframe_rhi)
 
+if(WIN32)
+  add_library(sameframe_d3d12ma STATIC ${d3d12ma_SOURCE_DIR}/src/D3D12MemAlloc.cpp)
+  target_include_directories(sameframe_d3d12ma SYSTEM PUBLIC
+    ${agility_sdk_SOURCE_DIR}/build/native/include ${d3d12ma_SOURCE_DIR}/include)
+  target_link_libraries(sameframe_d3d12ma PUBLIC d3d12 dxgi dxguid)
+
+  target_sources(sameframe_rhi PRIVATE
+    src/d3d12/d3d12_commands.cpp
+    src/d3d12/d3d12_convert.cpp
+    src/d3d12/d3d12_descriptors.cpp
+    src/d3d12/d3d12_device.cpp
+    src/d3d12/d3d12_internal.h
+    src/d3d12/d3d12_resources.cpp
+    src/d3d12/d3d12_surface.cpp)
+  target_link_libraries(sameframe_rhi PRIVATE sameframe_d3d12ma)
+  target_compile_definitions(sameframe_rhi PRIVATE SAMEFRAME_D3D12)
+
+  # the D3D12 runtime and debug layer load from here, next to each exe
+  file(COPY ${agility_sdk_SOURCE_DIR}/build/native/bin/x64/D3D12Core.dll
+            ${agility_sdk_SOURCE_DIR}/build/native/bin/x64/d3d12SDKLayers.dll
+       DESTINATION ${CMAKE_BINARY_DIR}/D3D12)
+endif()
+
 add_library(sameframe_demos STATIC app/backend.cpp app/backend.h app/files.cpp app/files.h app/triangle.cpp app/triangle.h)
 target_include_directories(sameframe_demos PUBLIC app)
 target_link_libraries(sameframe_demos PUBLIC sameframe_rhi sameframe_image)
@@ -93,9 +119,18 @@ sameframe_options(rhi_usage)
 add_executable(triangle_test tests/triangle_test.cpp)
 target_link_libraries(triangle_test PRIVATE sameframe_demos)
 sameframe_options(triangle_test)
+
+add_executable(rhi_test tests/rhi_test.cpp)
+target_link_libraries(rhi_test PRIVATE sameframe_demos)
+sameframe_options(rhi_test)
+sameframe_shader(rhi_test tests/rhi_compute.slang computeMain compute)
+sameframe_shader(rhi_test tests/rhi_draw.slang vertexMain vertex)
+sameframe_shader(rhi_test tests/rhi_draw.slang fragmentMain fragment)
 foreach(backend IN LISTS SAMEFRAME_BACKENDS)
-  add_test(NAME triangle_${backend} COMMAND triangle_test "${CMAKE_BINARY_DIR}/shaders" ${backend})
-  set_tests_properties(triangle_${backend} PROPERTIES SKIP_RETURN_CODE 77)
+  foreach(test triangle rhi)
+    add_test(NAME ${test}_${backend} COMMAND ${test}_test "${CMAKE_BINARY_DIR}/shaders" ${backend})
+    set_tests_properties(${test}_${backend} PROPERTIES SKIP_RETURN_CODE 77)
+  endforeach()
 endforeach()
 
 add_executable(image_compare_test tests/image_compare_test.cpp)
