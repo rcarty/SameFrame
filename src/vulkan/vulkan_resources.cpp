@@ -1,0 +1,697 @@
+#include <algorithm>
+#include <iterator>
+
+#include "vulkan/vulkan_internal.h"
+
+namespace sameframe {
+
+namespace {
+
+constexpr uint32_t kSetsPerPool = 1024;
+
+VkBufferUsageFlags bufferUsage(BufferUsage usage) {
+    VkBufferUsageFlags flags = 0;
+    if (hasAny(usage, BufferUsage::CopySrc)) flags |= VK_BUFFER_USAGE_TRANSFER_SRC_BIT;
+    if (hasAny(usage, BufferUsage::CopyDst)) flags |= VK_BUFFER_USAGE_TRANSFER_DST_BIT;
+    if (hasAny(usage, BufferUsage::Vertex)) flags |= VK_BUFFER_USAGE_VERTEX_BUFFER_BIT;
+    if (hasAny(usage, BufferUsage::Index)) flags |= VK_BUFFER_USAGE_INDEX_BUFFER_BIT;
+    if (hasAny(usage, BufferUsage::Uniform)) flags |= VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT;
+    if (hasAny(usage, BufferUsage::Storage)) flags |= VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;
+    if (hasAny(usage, BufferUsage::Indirect)) flags |= VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT;
+    return flags;
+}
+
+VkImageUsageFlags imageUsage(TextureUsage usage, Format format) {
+    VkImageUsageFlags flags = 0;
+    if (hasAny(usage, TextureUsage::CopySrc)) flags |= VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
+    if (hasAny(usage, TextureUsage::CopyDst)) flags |= VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+    if (hasAny(usage, TextureUsage::Sampled)) flags |= VK_IMAGE_USAGE_SAMPLED_BIT;
+    if (hasAny(usage, TextureUsage::Storage)) flags |= VK_IMAGE_USAGE_STORAGE_BIT;
+    if (hasAny(usage, TextureUsage::RenderTarget)) {
+        flags |= isDepth(format) ? VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT
+                                 : VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
+    }
+    return flags;
+}
+
+VkSamplerAddressMode toVulkan(AddressMode mode) {
+    switch (mode) {
+        case AddressMode::Repeat:
+            return VK_SAMPLER_ADDRESS_MODE_REPEAT;
+        case AddressMode::MirrorRepeat:
+            return VK_SAMPLER_ADDRESS_MODE_MIRRORED_REPEAT;
+        case AddressMode::ClampToEdge:
+            return VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
+    }
+    return VK_SAMPLER_ADDRESS_MODE_REPEAT;
+}
+
+VkFilter toVulkan(Filter filter) {
+    return filter == Filter::Linear ? VK_FILTER_LINEAR : VK_FILTER_NEAREST;
+}
+
+VkPrimitiveTopology toVulkan(Topology topology) {
+    switch (topology) {
+        case Topology::TriangleList:
+            return VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
+        case Topology::TriangleStrip:
+            return VK_PRIMITIVE_TOPOLOGY_TRIANGLE_STRIP;
+        case Topology::LineList:
+            return VK_PRIMITIVE_TOPOLOGY_LINE_LIST;
+        case Topology::PointList:
+            return VK_PRIMITIVE_TOPOLOGY_POINT_LIST;
+    }
+    return VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
+}
+
+VkCullModeFlags toVulkan(CullMode mode) {
+    switch (mode) {
+        case CullMode::None:
+            return VK_CULL_MODE_NONE;
+        case CullMode::Front:
+            return VK_CULL_MODE_FRONT_BIT;
+        case CullMode::Back:
+            return VK_CULL_MODE_BACK_BIT;
+    }
+    return VK_CULL_MODE_NONE;
+}
+
+VkPipelineColorBlendAttachmentState blendState(BlendMode mode) {
+    VkPipelineColorBlendAttachmentState state = {};
+    state.colorWriteMask = VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT |
+                           VK_COLOR_COMPONENT_B_BIT | VK_COLOR_COMPONENT_A_BIT;
+    if (mode == BlendMode::Opaque) return state;
+    state.blendEnable = VK_TRUE;
+    state.colorBlendOp = VK_BLEND_OP_ADD;
+    state.alphaBlendOp = VK_BLEND_OP_ADD;
+    state.srcColorBlendFactor =
+        mode == BlendMode::Alpha ? VK_BLEND_FACTOR_SRC_ALPHA : VK_BLEND_FACTOR_ONE;
+    state.srcAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
+    const VkBlendFactor dst =
+        mode == BlendMode::Additive ? VK_BLEND_FACTOR_ONE : VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
+    state.dstColorBlendFactor = dst;
+    state.dstAlphaBlendFactor = dst;
+    return state;
+}
+
+template <typename T>
+uint32_t size32(const std::vector<T>& list) {
+    return static_cast<uint32_t>(list.size());
+}
+
+}
+
+Result VulkanDevice::createBuffer(const BufferDesc& desc, BufferHandle* out) {
+    return allocateBuffer(desc, false, out);
+}
+
+Result VulkanDevice::allocateBuffer(const BufferDesc& desc, bool cpuWrites, BufferHandle* out) {
+    *out = {};
+    VkBufferCreateInfo info = {};
+    info.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;
+    info.size = desc.size;
+    info.usage = bufferUsage(desc.usage);
+    if (info.size == 0 || info.usage == 0) {
+        log(LogLevel::Error, "buffer \"%s\" needs a size and a usage", desc.name);
+        return Result::InvalidArgument;
+    }
+    VmaAllocationCreateInfo memory = {};
+    memory.usage = VMA_MEMORY_USAGE_AUTO;
+    if (cpuWrites) {
+        memory.flags = VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT |
+                       VMA_ALLOCATION_CREATE_MAPPED_BIT;
+        memory.requiredFlags = VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
+    } else if (desc.memory == Memory::Readback) {
+        memory.flags =
+            VMA_ALLOCATION_CREATE_HOST_ACCESS_RANDOM_BIT | VMA_ALLOCATION_CREATE_MAPPED_BIT;
+    }
+
+    VulkanBuffer buffer;
+    VmaAllocationInfo allocated = {};
+    const Result result = check(
+        vmaCreateBuffer(allocator_, &info, &memory, &buffer.buffer, &buffer.allocation, &allocated),
+        "vmaCreateBuffer");
+    if (result != Result::Ok) return result;
+    buffer.mapped = allocated.pMappedData;
+    buffer.size = desc.size;
+    buffer.memory = desc.memory;
+    setName(VK_OBJECT_TYPE_BUFFER, reinterpret_cast<uint64_t>(buffer.buffer), desc.name);
+    *out = buffers.add(buffer);
+    if (*out) return Result::Ok;
+    vmaDestroyBuffer(allocator_, buffer.buffer, buffer.allocation);
+    return Result::OutOfMemory;
+}
+
+Result VulkanDevice::createTexture(const TextureDesc& desc, TextureHandle* out) {
+    *out = {};
+    const bool is3D = desc.kind == TextureKind::Tex3D;
+    VkImageCreateInfo info = {};
+    info.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO;
+    info.flags = desc.kind == TextureKind::TexCube ? VK_IMAGE_CREATE_CUBE_COMPATIBLE_BIT : 0;
+    info.imageType = is3D ? VK_IMAGE_TYPE_3D : VK_IMAGE_TYPE_2D;
+    info.format = sameframe::toVulkan(desc.format);
+    info.extent = {desc.size.width, desc.size.height, is3D ? desc.size.depthOrLayers : 1};
+    info.mipLevels = desc.mipCount;
+    info.arrayLayers = is3D ? 1 : desc.size.depthOrLayers;
+    info.samples = desc.sampleCount == 4 ? VK_SAMPLE_COUNT_4_BIT : VK_SAMPLE_COUNT_1_BIT;
+    info.tiling = VK_IMAGE_TILING_OPTIMAL;
+    info.usage = imageUsage(desc.usage, desc.format);
+    const bool badSamples = desc.sampleCount != 1 && desc.sampleCount != 4;
+    if (info.format == VK_FORMAT_UNDEFINED || info.usage == 0 || badSamples) {
+        log(LogLevel::Error, "texture \"%s\" needs a format, a usage and 1 or 4 samples",
+            desc.name);
+        return Result::InvalidArgument;
+    }
+    VmaAllocationCreateInfo memory = {};
+    memory.usage = VMA_MEMORY_USAGE_AUTO;
+    if (hasAny(desc.usage, TextureUsage::RenderTarget)) {
+        memory.flags = VMA_ALLOCATION_CREATE_DEDICATED_MEMORY_BIT;
+    }
+
+    VulkanTexture texture;
+    const Result result = check(
+        vmaCreateImage(allocator_, &info, &memory, &texture.image, &texture.allocation, nullptr),
+        "vmaCreateImage");
+    if (result != Result::Ok) return result;
+    texture.format = desc.format;
+    texture.size = desc.size;
+    texture.is3D = is3D;
+    setName(VK_OBJECT_TYPE_IMAGE, reinterpret_cast<uint64_t>(texture.image), desc.name);
+    *out = textures.add(texture);
+    if (*out) return Result::Ok;
+    vmaDestroyImage(allocator_, texture.image, texture.allocation);
+    return Result::OutOfMemory;
+}
+
+Result VulkanDevice::createTextureView(const TextureViewDesc& desc, TextureViewHandle* out) {
+    *out = {};
+    const VulkanTexture* texture = textures.get(desc.texture);
+    if (!texture) {
+        log(LogLevel::Error, "createTextureView() got a texture that doesn't exist");
+        return Result::InvalidArgument;
+    }
+    VulkanTextureView view;
+    view.format = desc.format == Format::Unknown ? texture->format : desc.format;
+    view.width = std::max(1u, texture->size.width >> desc.baseMip);
+    view.height = std::max(1u, texture->size.height >> desc.baseMip);
+
+    VkImageViewCreateInfo info = {};
+    info.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO;
+    info.image = texture->image;
+    info.viewType = sameframe::toVulkan(desc.kind);
+    info.format = sameframe::toVulkan(view.format);
+    info.subresourceRange.aspectMask = aspectOf(view.format);
+    info.subresourceRange.baseMipLevel = desc.baseMip;
+    info.subresourceRange.levelCount =
+        desc.mipCount == kRemaining ? VK_REMAINING_MIP_LEVELS : desc.mipCount;
+    info.subresourceRange.baseArrayLayer = desc.baseLayer;
+    info.subresourceRange.layerCount =
+        desc.layerCount == kRemaining ? VK_REMAINING_ARRAY_LAYERS : desc.layerCount;
+    if (desc.kind == TextureKind::Tex2D) info.subresourceRange.layerCount = 1;
+    const Result result =
+        check(vk.vkCreateImageView(device, &info, nullptr, &view.view), "vkCreateImageView");
+    if (result != Result::Ok) return result;
+    *out = views.add(view);
+    if (*out) return Result::Ok;
+    vk.vkDestroyImageView(device, view.view, nullptr);
+    return Result::OutOfMemory;
+}
+
+Result VulkanDevice::createSampler(const SamplerDesc& desc, SamplerHandle* out) {
+    *out = {};
+    VkSamplerCreateInfo info = {};
+    info.sType = VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO;
+    info.minFilter = toVulkan(desc.minFilter);
+    info.magFilter = toVulkan(desc.magFilter);
+    info.mipmapMode = desc.mipFilter == Filter::Linear ? VK_SAMPLER_MIPMAP_MODE_LINEAR
+                                                       : VK_SAMPLER_MIPMAP_MODE_NEAREST;
+    info.addressModeU = toVulkan(desc.addressU);
+    info.addressModeV = toVulkan(desc.addressV);
+    info.addressModeW = toVulkan(desc.addressW);
+    info.anisotropyEnable = desc.maxAnisotropy > 1 ? VK_TRUE : VK_FALSE;
+    info.maxAnisotropy = static_cast<float>(std::min(desc.maxAnisotropy, 16u));
+    info.compareEnable = desc.comparison ? VK_TRUE : VK_FALSE;
+    info.compareOp = sameframe::toVulkan(desc.compare);
+    info.maxLod = VK_LOD_CLAMP_NONE;
+    VulkanSampler sampler;
+    const Result result =
+        check(vk.vkCreateSampler(device, &info, nullptr, &sampler.sampler), "vkCreateSampler");
+    if (result != Result::Ok) return result;
+    *out = samplers.add(sampler);
+    if (*out) return Result::Ok;
+    vk.vkDestroySampler(device, sampler.sampler, nullptr);
+    return Result::OutOfMemory;
+}
+
+Result VulkanDevice::createBindGroupLayout(const BindGroupLayoutDesc& desc,
+                                           BindGroupLayoutHandle* out) {
+    *out = {};
+    std::vector<VkDescriptorSetLayoutBinding> bindings;
+    VulkanBindGroupLayout layout;
+    for (const BindGroupLayoutEntry& entry : desc.entries) {
+        VkDescriptorSetLayoutBinding binding = {};
+        binding.binding = entry.slot;
+        binding.descriptorType = sameframe::toVulkan(entry.type);
+        binding.descriptorCount = 1;
+        binding.stageFlags = sameframe::toVulkan(entry.stages);
+        bindings.push_back(binding);
+        layout.entries.push_back(entry);
+    }
+    // dynamic offsets are given in slot order
+    std::sort(layout.entries.begin(), layout.entries.end(),
+              [](const auto& a, const auto& b) { return a.slot < b.slot; });
+
+    VkDescriptorSetLayoutCreateInfo info = {};
+    info.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
+    info.bindingCount = size32(bindings);
+    info.pBindings = bindings.data();
+    const Result result =
+        check(vk.vkCreateDescriptorSetLayout(device, &info, nullptr, &layout.layout),
+              "vkCreateDescriptorSetLayout");
+    if (result != Result::Ok) return result;
+    setName(VK_OBJECT_TYPE_DESCRIPTOR_SET_LAYOUT, reinterpret_cast<uint64_t>(layout.layout),
+            desc.name);
+    *out = layouts.add(layout);
+    if (*out) return Result::Ok;
+    vk.vkDestroyDescriptorSetLayout(device, layout.layout, nullptr);
+    return Result::OutOfMemory;
+}
+
+Result VulkanDevice::createBindGroup(const BindGroupDesc& desc, BindGroupHandle* out) {
+    *out = {};
+    const VulkanBindGroupLayout* layout = layouts.get(desc.layout);
+    if (!layout || layout->entries.size() != desc.entries.count) {
+        log(LogLevel::Error, "bind group \"%s\" doesn't match its layout", desc.name);
+        return Result::InvalidArgument;
+    }
+
+    std::vector<VkWriteDescriptorSet> writes;
+    std::vector<VkDescriptorBufferInfo> bufferInfos(desc.entries.count);
+    std::vector<VkDescriptorImageInfo> imageInfos(desc.entries.count);
+    VulkanBindGroup group;
+    for (size_t i = 0; i < desc.entries.count; ++i) {
+        const BindGroupEntry& entry = desc.entries[i];
+        const auto found = std::find_if(layout->entries.begin(), layout->entries.end(),
+                                        [&](const auto& item) { return item.slot == entry.slot; });
+        const VulkanBuffer* buffer = buffers.get(entry.buffer);
+        const VulkanTextureView* view = views.get(entry.texture);
+        const VulkanSampler* sampler = samplers.get(entry.sampler);
+
+        VkWriteDescriptorSet write = {};
+        write.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+        write.dstBinding = entry.slot;
+        write.descriptorCount = 1;
+        bool valid = found != layout->entries.end();
+        if (valid) {
+            write.descriptorType = sameframe::toVulkan(found->type);
+            switch (found->type) {
+                case BindingType::UniformBufferDynamic:
+                    ++group.dynamicCount;
+                    // a dynamic offset moves the range, so it can't reach the end of the buffer
+                    valid = entry.size != kRemaining;
+                    [[fallthrough]];
+                case BindingType::UniformBuffer:
+                case BindingType::StorageBufferRead:
+                case BindingType::StorageBufferReadWrite:
+                    valid = valid && buffer;
+                    if (!valid) break;
+                    bufferInfos[i].buffer = buffer->buffer;
+                    bufferInfos[i].offset = entry.offset;
+                    bufferInfos[i].range = entry.size == kRemaining ? VK_WHOLE_SIZE : entry.size;
+                    write.pBufferInfo = &bufferInfos[i];
+                    break;
+                case BindingType::SampledTexture:
+                case BindingType::StorageTextureWrite:
+                case BindingType::StorageTextureReadWrite:
+                    valid = view != nullptr;
+                    if (!valid) break;
+                    imageInfos[i].imageView = view->view;
+                    imageInfos[i].imageLayout = found->type == BindingType::SampledTexture
+                                                    ? VK_IMAGE_LAYOUT_READ_ONLY_OPTIMAL
+                                                    : VK_IMAGE_LAYOUT_GENERAL;
+                    write.pImageInfo = &imageInfos[i];
+                    break;
+                case BindingType::Sampler:
+                case BindingType::ComparisonSampler:
+                    valid = sampler != nullptr;
+                    if (!valid) break;
+                    imageInfos[i].sampler = sampler->sampler;
+                    write.pImageInfo = &imageInfos[i];
+                    break;
+            }
+        }
+        if (!valid) {
+            log(LogLevel::Error, "bind group \"%s\" has a bad entry for slot %u", desc.name,
+                entry.slot);
+            return Result::InvalidArgument;
+        }
+        writes.push_back(write);
+    }
+
+    {
+        const std::lock_guard<std::mutex> lock(descriptorMutex_);
+        VkDescriptorSetAllocateInfo info = {};
+        info.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO;
+        info.descriptorSetCount = 1;
+        info.pSetLayouts = &layout->layout;
+        for (VkDescriptorPool pool : descriptorPools_) {
+            info.descriptorPool = pool;
+            if (vk.vkAllocateDescriptorSets(device, &info, &group.set) != VK_SUCCESS) continue;
+            group.pool = pool;
+            break;
+        }
+        if (!group.pool) {
+            constexpr VkDescriptorPoolSize kSizes[] = {
+                {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, kSetsPerPool},
+                {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC, kSetsPerPool},
+                {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, kSetsPerPool * 4},
+                {VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, kSetsPerPool * 4},
+                {VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, kSetsPerPool},
+                {VK_DESCRIPTOR_TYPE_SAMPLER, kSetsPerPool},
+            };
+            VkDescriptorPoolCreateInfo poolInfo = {};
+            poolInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO;
+            poolInfo.flags = VK_DESCRIPTOR_POOL_CREATE_FREE_DESCRIPTOR_SET_BIT;
+            poolInfo.maxSets = kSetsPerPool;
+            poolInfo.poolSizeCount = static_cast<uint32_t>(std::size(kSizes));
+            poolInfo.pPoolSizes = kSizes;
+            VkDescriptorPool pool = VK_NULL_HANDLE;
+            Result result = check(vk.vkCreateDescriptorPool(device, &poolInfo, nullptr, &pool),
+                                  "vkCreateDescriptorPool");
+            if (result != Result::Ok) return result;
+            descriptorPools_.push_back(pool);
+            info.descriptorPool = pool;
+            result = check(vk.vkAllocateDescriptorSets(device, &info, &group.set),
+                           "vkAllocateDescriptorSets");
+            if (result != Result::Ok) return result;
+            group.pool = pool;
+        }
+    }
+
+    for (VkWriteDescriptorSet& write : writes) write.dstSet = group.set;
+    vk.vkUpdateDescriptorSets(device, size32(writes), writes.data(), 0, nullptr);
+    setName(VK_OBJECT_TYPE_DESCRIPTOR_SET, reinterpret_cast<uint64_t>(group.set), desc.name);
+    *out = groups.add(group);
+    if (*out) return Result::Ok;
+    const std::lock_guard<std::mutex> lock(descriptorMutex_);
+    vk.vkFreeDescriptorSets(device, group.pool, 1, &group.set);
+    return Result::OutOfMemory;
+}
+
+Result VulkanDevice::createPipelineLayout(const PipelineLayout& desc, VkShaderStageFlags stages,
+                                          VkPipelineLayout* out) {
+    if (desc.groups.count > kMaxBindGroups || desc.pushConstantBytes > kMaxPushConstantBytes ||
+        desc.pushConstantBytes % 4 != 0) {
+        log(LogLevel::Error, "pipeline has too many bind groups or a bad push constant size");
+        return Result::InvalidArgument;
+    }
+    VkDescriptorSetLayout sets[kMaxBindGroups] = {};
+    for (size_t i = 0; i < desc.groups.count; ++i) {
+        const VulkanBindGroupLayout* layout = layouts.get(desc.groups[i]);
+        if (!layout) {
+            log(LogLevel::Error, "pipeline bind group layout %zu doesn't exist", i);
+            return Result::InvalidArgument;
+        }
+        sets[i] = layout->layout;
+    }
+    const VkPushConstantRange range = {stages, 0, desc.pushConstantBytes};
+    VkPipelineLayoutCreateInfo info = {};
+    info.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO;
+    info.setLayoutCount = static_cast<uint32_t>(desc.groups.count);
+    info.pSetLayouts = sets;
+    info.pushConstantRangeCount = desc.pushConstantBytes > 0 ? 1 : 0;
+    info.pPushConstantRanges = &range;
+    return check(vk.vkCreatePipelineLayout(device, &info, nullptr, out), "vkCreatePipelineLayout");
+}
+
+Result VulkanDevice::createShaderModule(const ShaderCode& shader, VkShaderModule* out) {
+    if (shader.code.count == 0 || shader.code.count % 4 != 0) {
+        log(LogLevel::Error, "shader \"%s\" isn't SPIR-V", shader.entryPoint);
+        return Result::InvalidArgument;
+    }
+    VkShaderModuleCreateInfo info = {};
+    info.sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO;
+    info.codeSize = shader.code.count;
+    info.pCode = reinterpret_cast<const uint32_t*>(shader.code.data);
+    return check(vk.vkCreateShaderModule(device, &info, nullptr, out), "vkCreateShaderModule");
+}
+
+Result VulkanDevice::createComputePipeline(const ComputePipelineDesc& desc, PipelineHandle* out) {
+    *out = {};
+    VulkanPipeline pipeline;
+    pipeline.bindPoint = VK_PIPELINE_BIND_POINT_COMPUTE;
+    pipeline.pushConstantStages = VK_SHADER_STAGE_COMPUTE_BIT;
+    VkShaderModule module = VK_NULL_HANDLE;
+    Result result =
+        createPipelineLayout(desc.layout, pipeline.pushConstantStages, &pipeline.layout);
+    if (result == Result::Ok) result = createShaderModule(desc.shader, &module);
+    if (result == Result::Ok) {
+        VkComputePipelineCreateInfo info = {};
+        info.sType = VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO;
+        info.stage.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
+        info.stage.stage = VK_SHADER_STAGE_COMPUTE_BIT;
+        info.stage.module = module;
+        info.stage.pName = desc.shader.entryPoint;
+        info.layout = pipeline.layout;
+        result = check(vk.vkCreateComputePipelines(device, VK_NULL_HANDLE, 1, &info, nullptr,
+                                                   &pipeline.pipeline),
+                       "vkCreateComputePipelines");
+    }
+    vk.vkDestroyShaderModule(device, module, nullptr);
+    if (result == Result::Ok) {
+        setName(VK_OBJECT_TYPE_PIPELINE, reinterpret_cast<uint64_t>(pipeline.pipeline), desc.name);
+        *out = pipelines.add(pipeline);
+        if (*out) return Result::Ok;
+        result = Result::OutOfMemory;
+    }
+    vk.vkDestroyPipeline(device, pipeline.pipeline, nullptr);
+    vk.vkDestroyPipelineLayout(device, pipeline.layout, nullptr);
+    return result;
+}
+
+Result VulkanDevice::createRenderPipeline(const RenderPipelineDesc& desc, PipelineHandle* out) {
+    *out = {};
+    if (desc.colorTargets.count > kMaxColorTargets) {
+        log(LogLevel::Error, "pipeline \"%s\" has too many colour targets", desc.name);
+        return Result::InvalidArgument;
+    }
+    VulkanPipeline pipeline;
+    pipeline.bindPoint = VK_PIPELINE_BIND_POINT_GRAPHICS;
+    pipeline.pushConstantStages = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT;
+
+    VkPipelineShaderStageCreateInfo stages[2] = {};
+    uint32_t stageCount = 1;
+    stages[0].sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
+    stages[0].stage = VK_SHADER_STAGE_VERTEX_BIT;
+    stages[0].pName = desc.vertex.entryPoint;
+    Result result =
+        createPipelineLayout(desc.layout, pipeline.pushConstantStages, &pipeline.layout);
+    if (result == Result::Ok) result = createShaderModule(desc.vertex, &stages[0].module);
+    if (result == Result::Ok && desc.fragment.code.count > 0) {
+        stageCount = 2;
+        stages[1].sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
+        stages[1].stage = VK_SHADER_STAGE_FRAGMENT_BIT;
+        stages[1].pName = desc.fragment.entryPoint;
+        result = createShaderModule(desc.fragment, &stages[1].module);
+    }
+
+    std::vector<VkVertexInputBindingDescription> vertexBindings;
+    for (const VertexBufferLayout& item : desc.vertexBuffers) {
+        VkVertexInputBindingDescription binding = {};
+        binding.binding = size32(vertexBindings);
+        binding.stride = item.stride;
+        binding.inputRate =
+            item.perInstance ? VK_VERTEX_INPUT_RATE_INSTANCE : VK_VERTEX_INPUT_RATE_VERTEX;
+        vertexBindings.push_back(binding);
+    }
+    std::vector<VkVertexInputAttributeDescription> attributes;
+    for (const VertexAttribute& item : desc.vertexAttributes) {
+        attributes.push_back(
+            {item.location, item.bufferSlot, sameframe::toVulkan(item.format), item.offset});
+    }
+    VkPipelineVertexInputStateCreateInfo vertexInput = {};
+    vertexInput.sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO;
+    vertexInput.vertexBindingDescriptionCount = size32(vertexBindings);
+    vertexInput.pVertexBindingDescriptions = vertexBindings.data();
+    vertexInput.vertexAttributeDescriptionCount = size32(attributes);
+    vertexInput.pVertexAttributeDescriptions = attributes.data();
+
+    VkPipelineInputAssemblyStateCreateInfo assembly = {};
+    assembly.sType = VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO;
+    assembly.topology = toVulkan(desc.topology);
+    assembly.primitiveRestartEnable = desc.topology == Topology::TriangleStrip ? VK_TRUE : VK_FALSE;
+
+    VkPipelineViewportStateCreateInfo viewport = {};
+    viewport.sType = VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO;
+    viewport.viewportCount = 1;
+    viewport.scissorCount = 1;
+
+    VkPipelineRasterizationStateCreateInfo raster = {};
+    raster.sType = VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO;
+    raster.polygonMode = VK_POLYGON_MODE_FILL;
+    raster.cullMode = toVulkan(desc.cull);
+    raster.frontFace =
+        desc.frontCounterClockwise ? VK_FRONT_FACE_COUNTER_CLOCKWISE : VK_FRONT_FACE_CLOCKWISE;
+    raster.lineWidth = 1.0f;
+
+    VkPipelineMultisampleStateCreateInfo multisample = {};
+    multisample.sType = VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO;
+    multisample.rasterizationSamples =
+        desc.sampleCount == 4 ? VK_SAMPLE_COUNT_4_BIT : VK_SAMPLE_COUNT_1_BIT;
+
+    const bool hasDepth = desc.depthFormat != Format::Unknown;
+    VkPipelineDepthStencilStateCreateInfo depth = {};
+    depth.sType = VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO;
+    depth.depthTestEnable = hasDepth ? VK_TRUE : VK_FALSE;
+    depth.depthWriteEnable = hasDepth && desc.depthWrite ? VK_TRUE : VK_FALSE;
+    depth.depthCompareOp = sameframe::toVulkan(desc.depthCompare);
+
+    std::vector<VkPipelineColorBlendAttachmentState> blends;
+    std::vector<VkFormat> formats;
+    for (const ColorTargetState& target : desc.colorTargets) {
+        blends.push_back(blendState(target.blend));
+        formats.push_back(sameframe::toVulkan(target.format));
+    }
+    VkPipelineColorBlendStateCreateInfo blend = {};
+    blend.sType = VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO;
+    blend.attachmentCount = size32(blends);
+    blend.pAttachments = blends.data();
+
+    constexpr VkDynamicState kDynamic[] = {VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR};
+    VkPipelineDynamicStateCreateInfo dynamic = {};
+    dynamic.sType = VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO;
+    dynamic.dynamicStateCount = static_cast<uint32_t>(std::size(kDynamic));
+    dynamic.pDynamicStates = kDynamic;
+
+    VkPipelineRenderingCreateInfo rendering = {};
+    rendering.sType = VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO;
+    rendering.colorAttachmentCount = size32(formats);
+    rendering.pColorAttachmentFormats = formats.data();
+    rendering.depthAttachmentFormat = sameframe::toVulkan(desc.depthFormat);
+
+    if (result == Result::Ok) {
+        VkGraphicsPipelineCreateInfo info = {};
+        info.sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO;
+        info.pNext = &rendering;
+        info.stageCount = stageCount;
+        info.pStages = stages;
+        info.pVertexInputState = &vertexInput;
+        info.pInputAssemblyState = &assembly;
+        info.pViewportState = &viewport;
+        info.pRasterizationState = &raster;
+        info.pMultisampleState = &multisample;
+        info.pDepthStencilState = &depth;
+        info.pColorBlendState = &blend;
+        info.pDynamicState = &dynamic;
+        info.layout = pipeline.layout;
+        result = check(vk.vkCreateGraphicsPipelines(device, VK_NULL_HANDLE, 1, &info, nullptr,
+                                                    &pipeline.pipeline),
+                       "vkCreateGraphicsPipelines");
+    }
+    for (const VkPipelineShaderStageCreateInfo& stage : stages) {
+        vk.vkDestroyShaderModule(device, stage.module, nullptr);
+    }
+    if (result == Result::Ok) {
+        setName(VK_OBJECT_TYPE_PIPELINE, reinterpret_cast<uint64_t>(pipeline.pipeline), desc.name);
+        *out = pipelines.add(pipeline);
+        if (*out) return Result::Ok;
+        result = Result::OutOfMemory;
+    }
+    vk.vkDestroyPipeline(device, pipeline.pipeline, nullptr);
+    vk.vkDestroyPipelineLayout(device, pipeline.layout, nullptr);
+    return result;
+}
+
+Result VulkanDevice::createTimestampHeap(uint32_t count, TimestampHeapHandle* out) {
+    *out = {};
+    if (!hasAny(caps_.features, Feature::Timestamps)) return Result::Unsupported;
+    VkQueryPoolCreateInfo info = {};
+    info.sType = VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO;
+    info.queryType = VK_QUERY_TYPE_TIMESTAMP;
+    info.queryCount = count;
+    VulkanTimestampHeap heap;
+    heap.count = count;
+    const Result result =
+        check(vk.vkCreateQueryPool(device, &info, nullptr, &heap.pool), "vkCreateQueryPool");
+    if (result != Result::Ok) return result;
+    vk.vkResetQueryPool(device, heap.pool, 0, count);
+    *out = timestampHeaps.add(heap);
+    if (*out) return Result::Ok;
+    vk.vkDestroyQueryPool(device, heap.pool, nullptr);
+    return Result::OutOfMemory;
+}
+
+Result VulkanDevice::pipelineStatus(PipelineHandle pipeline) {
+    return pipelines.get(pipeline) ? Result::Ok : Result::InvalidArgument;
+}
+
+void VulkanDevice::destroy(BufferHandle handle) {
+    const std::lock_guard<std::mutex> lock(garbageMutex_);
+    VulkanBuffer item;
+    if (buffers.remove(handle, &item)) frames_[frameSlot_].garbage.buffers.push_back(item);
+}
+
+void VulkanDevice::destroy(TextureHandle handle) {
+    const std::lock_guard<std::mutex> lock(garbageMutex_);
+    VulkanTexture item;
+    if (!textures.remove(handle, &item)) return;
+    if (item.allocation) frames_[frameSlot_].garbage.textures.push_back(item);
+}
+
+void VulkanDevice::destroy(TextureViewHandle handle) {
+    const std::lock_guard<std::mutex> lock(garbageMutex_);
+    VulkanTextureView item;
+    if (views.remove(handle, &item)) frames_[frameSlot_].garbage.views.push_back(item.view);
+}
+
+void VulkanDevice::destroy(SamplerHandle handle) {
+    const std::lock_guard<std::mutex> lock(garbageMutex_);
+    VulkanSampler item;
+    if (samplers.remove(handle, &item)) {
+        frames_[frameSlot_].garbage.samplers.push_back(item.sampler);
+    }
+}
+
+void VulkanDevice::destroy(BindGroupLayoutHandle handle) {
+    const std::lock_guard<std::mutex> lock(garbageMutex_);
+    VulkanBindGroupLayout item;
+    if (layouts.remove(handle, &item)) frames_[frameSlot_].garbage.layouts.push_back(item.layout);
+}
+
+void VulkanDevice::destroy(BindGroupHandle handle) {
+    const std::lock_guard<std::mutex> lock(garbageMutex_);
+    VulkanBindGroup item;
+    if (groups.remove(handle, &item)) frames_[frameSlot_].garbage.groups.push_back(item);
+}
+
+void VulkanDevice::destroy(PipelineHandle handle) {
+    const std::lock_guard<std::mutex> lock(garbageMutex_);
+    VulkanPipeline item;
+    if (pipelines.remove(handle, &item)) frames_[frameSlot_].garbage.pipelines.push_back(item);
+}
+
+void VulkanDevice::destroy(TimestampHeapHandle handle) {
+    const std::lock_guard<std::mutex> lock(garbageMutex_);
+    VulkanTimestampHeap item;
+    if (timestampHeaps.remove(handle, &item)) {
+        frames_[frameSlot_].garbage.queryPools.push_back(item.pool);
+    }
+}
+
+BindlessIndex VulkanDevice::bindlessIndex(TextureViewHandle /*view*/, bool /*writable*/) {
+    log(LogLevel::Error, "bindless isn't written yet for Vulkan");
+    return {};
+}
+
+BindlessIndex VulkanDevice::bindlessIndex(SamplerHandle /*sampler*/) {
+    log(LogLevel::Error, "bindless isn't written yet for Vulkan");
+    return {};
+}
+
+BindlessIndex VulkanDevice::bindlessIndex(BufferHandle /*buffer*/, uint32_t /*structStride*/,
+                                          bool /*writable*/) {
+    log(LogLevel::Error, "bindless isn't written yet for Vulkan");
+    return {};
+}
+
+}

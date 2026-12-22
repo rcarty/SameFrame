@@ -1,4 +1,3 @@
-// draft, nothing implements this yet
 #pragma once
 
 #include <cstddef>
@@ -116,7 +115,7 @@ constexpr uint32_t kTextureRowAlignment = 256;
 struct Caps {
     Backend backend = Backend::Vulkan;
     Feature features = Feature::None;
-    char adapterName[128] = {};
+    char adapterName[256] = {};
     uint64_t maxBufferSize = 0;
     uint64_t maxStorageBindingSize = 0;
     uint32_t maxStorageBuffersPerStage = 0;
@@ -601,6 +600,7 @@ public:
 
     virtual Result createSurface(const SurfaceDesc& desc, SurfaceHandle* out) = 0;
     virtual Result resizeSurface(SurfaceHandle surface, uint32_t width, uint32_t height) = 0;
+    virtual Format surfaceFormat(SurfaceHandle surface) const = 0;
     virtual void destroy(SurfaceHandle handle) = 0;
     virtual Result acquire(SurfaceHandle surface, SurfaceImage* out) = 0;
     virtual Result present(SurfaceHandle surface) = 0;
