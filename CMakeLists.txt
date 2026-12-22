@@ -47,6 +47,11 @@ sameframe_options(image_compare)
 add_library(sameframe_rhi INTERFACE)
 target_include_directories(sameframe_rhi INTERFACE include)
 
+add_library(sameframe_camera STATIC app/camera.cpp app/camera_controllers.cpp app/camera_preset.cpp)
+target_include_directories(sameframe_camera PUBLIC app)
+target_include_directories(sameframe_camera SYSTEM PUBLIC third_party)
+sameframe_options(sameframe_camera)
+
 enable_testing()
 add_library(rhi_usage OBJECT tests/rhi_usage.cpp)
 target_link_libraries(rhi_usage PRIVATE sameframe_rhi)
@@ -61,3 +66,8 @@ add_test(NAME image_compare_cli
   COMMAND ${CMAKE_COMMAND} -DTOOL=$<TARGET_FILE:image_compare>
           -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/image_compare_cli.cmake)
 set_tests_properties(image_compare_cli PROPERTIES FIXTURES_REQUIRED compare_images)
+
+add_executable(camera_test tests/camera_test.cpp)
+target_link_libraries(camera_test PRIVATE sameframe_camera)
+sameframe_options(camera_test)
+add_test(NAME camera COMMAND camera_test)
