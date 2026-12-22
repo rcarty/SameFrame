@@ -108,3 +108,6 @@ add_executable(camera_test tests/camera_test.cpp)
 target_link_libraries(camera_test PRIVATE sameframe_camera)
 sameframe_options(camera_test)
 add_test(NAME camera COMMAND camera_test)
+
+add_subdirectory(shaders/gpu_sort)
+add_subdirectory(tests/gpu_sort)
