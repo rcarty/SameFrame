@@ -40,6 +40,11 @@ sf::Result Pane::createDevice() {
     sf::DeviceDesc desc;
     desc.backend = desc_.backend;
     desc.adapterName = desc_.adapter.c_str();
+#if defined(NDEBUG)
+    // validation would swamp the CPU times
+    desc.rhiValidation = false;
+    desc.nativeValidation = false;
+#endif
     desc.log = onLog;
     desc.logUser = this;
     sf::createDevice(desc, onDevice, this);

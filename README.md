@@ -18,7 +18,7 @@ build/debug/sameframe
 
 Each backend gets its own pane, and they all draw the same frame with the same camera. Drag with the left mouse button to orbit, drag with the right to pan, and scroll to zoom.
 
-Save a file in `shaders` while it runs and every pane picks it up. If it doesn't compile, the panel shows why and the last good one stays. Values in a shader's `params` buffer become sliders, set up with `[Range(min, max, default)]` and `[Color(r, g, b)]` as in [cube.slang](shaders/cube.slang). The panel also times each backend.
+Save a file in `shaders` while it runs and every pane picks it up. If it doesn't compile, the panel shows why and the last good one stays. Values in a shader's `params` buffer become sliders, set up with `[Range(min, max, default)]` and `[Color(r, g, b)]` as in [cube.slang](shaders/cube.slang). The panel also times each backend. Use the release preset for real numbers, as other builds check for mistakes too.
 
 - `--backend vulkan,d3d12` picks which ones to show, and `--backend vulkan` shows just one.
 - `--demo triangle` draws one triangle instead.
