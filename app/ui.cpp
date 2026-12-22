@@ -189,7 +189,8 @@ bool UiRenderer::updateTextures(sf::Device& device, sf::CommandList& cmd, const 
         const uint32_t rowBytes = size.width * 4;
         const uint32_t pitch = (rowBytes + sf::kTextureRowAlignment - 1) /
                                sf::kTextureRowAlignment * sf::kTextureRowAlignment;
-        const sf::TransientAlloc pixels = cmd.allocTransient(uint64_t{pitch} * size.height);
+        const sf::TransientAlloc pixels =
+            cmd.allocTransient(uint64_t{pitch} * size.height, sf::kTextureOffsetAlignment);
         if (!pixels.cpu) return false;
         for (uint32_t y = 0; y < size.height; ++y) {
             std::memcpy(static_cast<uint8_t*>(pixels.cpu) + size_t{y} * pitch,

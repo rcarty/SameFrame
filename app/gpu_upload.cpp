@@ -8,7 +8,6 @@ namespace sf = sameframe;
 namespace {
 
 constexpr uint64_t kChunkBytes = 4u << 20;
-constexpr uint32_t kAlignment = 512;  // D3D12 needs this for texture copies
 
 }
 
@@ -34,12 +33,12 @@ sf::Result GpuUpload::finish() {
 sf::Result GpuUpload::allocate(uint64_t size, sf::TransientAlloc* out) {
     sf::Result result = start();
     if (result != sf::Result::Ok) return result;
-    *out = cmd_->allocTransient(size, kAlignment);
+    *out = cmd_->allocTransient(size, sf::kTextureOffsetAlignment);
     if (out->cpu) return sf::Result::Ok;
     result = finish();
     if (result == sf::Result::Ok) result = start();
     if (result != sf::Result::Ok) return result;
-    *out = cmd_->allocTransient(size, kAlignment);
+    *out = cmd_->allocTransient(size, sf::kTextureOffsetAlignment);
     return out->cpu ? sf::Result::Ok : sf::Result::OutOfMemory;
 }
 

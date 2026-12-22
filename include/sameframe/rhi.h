@@ -111,6 +111,7 @@ constexpr uint32_t kMaxColorTargets = 8;
 constexpr uint32_t kMaxPushConstantBytes = 64;
 constexpr uint32_t kUniformAlignment = 256;
 constexpr uint32_t kTextureRowAlignment = 256;
+constexpr uint32_t kTextureOffsetAlignment = 512;
 
 struct Caps {
     Backend backend = Backend::Vulkan;
@@ -439,8 +440,8 @@ struct TransientAlloc {
 
 struct BufferTextureCopy {
     BufferHandle buffer;
-    uint64_t bufferOffset = 0;
-    uint32_t bytesPerRow = 0;  // multiple of kTextureRowAlignment
+    uint64_t bufferOffset = 0;  // multiple of kTextureOffsetAlignment
+    uint32_t bytesPerRow = 0;   // multiple of kTextureRowAlignment
     uint32_t rowsPerImage = 0;
     TextureHandle texture;
     uint32_t mip = 0;
