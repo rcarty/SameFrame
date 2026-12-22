@@ -33,10 +33,3 @@ find_package(Dawn REQUIRED CONFIG NO_DEFAULT_PATH
 if(MSVC AND SAMEFRAME_ASAN)
   add_compile_definitions(_DISABLE_STRING_ANNOTATION _DISABLE_VECTOR_ANNOTATION _DISABLE_OPTIONAL_ANNOTATION)
 endif()
-
-if(WIN32)
-  # Dawn needs these to compile shaders, and can only load them from next to the exe
-  find_path(dawn_compilers dxil.dll PATHS "$ENV{WindowsSdkDir}/Redist/D3D/x64" NO_DEFAULT_PATH REQUIRED)
-  file(COPY ${dawn_compilers}/d3dcompiler_47.dll ${dawn_compilers}/dxcompiler.dll ${dawn_compilers}/dxil.dll
-       DESTINATION ${CMAKE_BINARY_DIR})
-endif()

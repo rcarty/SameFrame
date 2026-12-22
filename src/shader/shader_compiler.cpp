@@ -1,0 +1,330 @@
+#include "shader/shader_compiler.h"
+
+#include <slang-com-ptr.h>
+#include <slang.h>
+
+#include <algorithm>
+#include <cstring>
+#include <utility>
+
+namespace sameframe {
+
+namespace {
+
+using Kind = slang::TypeReflection::Kind;
+using Scalar = slang::TypeReflection::ScalarType;
+using Category = slang::ParameterCategory;
+
+struct Target {
+    SlangCompileTarget format = SLANG_TARGET_UNKNOWN;
+    const char* profile = "";
+};
+
+Target targetFor(Backend backend) {
+    switch (backend) {
+        case Backend::Vulkan:
+            return {SLANG_SPIRV, "spirv_1_5"};
+        case Backend::D3D12:
+            return {SLANG_DXIL, "sm_6_6"};
+        case Backend::WebGPU:
+            return {SLANG_WGSL, ""};
+        case Backend::Metal:
+            return {SLANG_METAL_LIB, ""};
+    }
+    return {};
+}
+
+ShaderStage stageOf(SlangStage stage) {
+    switch (stage) {
+        case SLANG_STAGE_VERTEX:
+            return ShaderStage::Vertex;
+        case SLANG_STAGE_FRAGMENT:
+            return ShaderStage::Fragment;
+        case SLANG_STAGE_COMPUTE:
+            return ShaderStage::Compute;
+        default:
+            return ShaderStage::None;
+    }
+}
+
+void append(std::string* messages, slang::IBlob* blob) {
+    if (!blob) return;
+    messages->append(static_cast<const char*>(blob->getBufferPointer()), blob->getBufferSize());
+}
+
+bool fail(std::string* messages, const char* name, const char* problem) {
+    *messages += std::string(name ? name : "?") + ": " + problem + "\n";
+    return false;
+}
+
+bool readParam(slang::VariableLayoutReflection* field, ShaderParam* out) {
+    slang::TypeReflection* type = field->getType();
+    if (type->getKind() != Kind::Scalar && type->getKind() != Kind::Vector) return false;
+    switch (type->getScalarType()) {
+        case Scalar::Float32:
+            out->type = ParamType::Float;
+            break;
+        case Scalar::Int32:
+            out->type = ParamType::Int;
+            break;
+        case Scalar::UInt32:
+            out->type = ParamType::Uint;
+            break;
+        case Scalar::Bool:
+            out->type = ParamType::Bool;
+            break;
+        default:
+            return false;
+    }
+    out->name = field->getName();
+    out->components = type->getKind() == Kind::Vector ? type->getColumnCount() : 1;
+    out->offset = static_cast<uint32_t>(field->getOffset());
+    slang::VariableReflection* variable = field->getVariable();
+    for (unsigned i = 0; i < variable->getUserAttributeCount(); ++i) {
+        slang::Attribute* attribute = variable->getUserAttributeByIndex(i);
+        float values[3] = {};
+        for (uint32_t k = 0; k < std::min(attribute->getArgumentCount(), 3u); ++k) {
+            attribute->getArgumentValueFloat(k, &values[k]);
+        }
+        if (std::strcmp(attribute->getName(), "Range") == 0) {
+            out->hasRange = true;
+            out->min = values[0];
+            out->max = values[1];
+            std::fill(std::begin(out->value), std::end(out->value), values[2]);
+        } else if (std::strcmp(attribute->getName(), "Color") == 0) {
+            out->isColor = out->type == ParamType::Float && out->components >= 3;
+            std::copy(std::begin(values), std::end(values), out->value);
+            out->value[3] = 1.0f;
+        }
+    }
+    return true;
+}
+
+bool readParams(slang::VariableLayoutReflection* buffer, ShaderProgram* out,
+                std::string* messages) {
+    slang::TypeLayoutReflection* type = buffer->getTypeLayout()->getElementTypeLayout();
+    if (type->getKind() != Kind::Struct) return fail(messages, buffer->getName(), "not a struct");
+    // D3D12 leaves off the padding at the end
+    out->paramsBytes = (static_cast<uint32_t>(type->getSize()) + 15) / 16 * 16;
+    for (unsigned i = 0; i < type->getFieldCount(); ++i) {
+        slang::VariableLayoutReflection* field = type->getFieldByIndex(i);
+        ShaderParam param;
+        if (!readParam(field, &param)) {
+            return fail(messages, field->getName(), "params can only be 32-bit values and vectors");
+        }
+        out->params.push_back(std::move(param));
+    }
+    return true;
+}
+
+bool readTexture(slang::TypeReflection* type, bool writable, BindGroupLayoutEntry* out) {
+    const unsigned shape = type->getResourceShape();
+    const bool array = (shape & SLANG_TEXTURE_ARRAY_FLAG) != 0;
+    switch (shape & SLANG_RESOURCE_BASE_SHAPE_MASK) {
+        case SLANG_TEXTURE_2D:
+            out->textureKind = array ? TextureKind::Tex2DArray : TextureKind::Tex2D;
+            break;
+        case SLANG_TEXTURE_3D:
+            out->textureKind = TextureKind::Tex3D;
+            break;
+        case SLANG_TEXTURE_CUBE:
+            out->textureKind = TextureKind::TexCube;
+            break;
+        default:
+            return false;
+    }
+    if (writable) return false;
+    out->type = BindingType::SampledTexture;
+    const Scalar scalar = type->getResourceResultType()->getScalarType();
+    if ((shape & SLANG_TEXTURE_SHADOW_FLAG) != 0) {
+        out->sampleType = SampleType::Depth;
+    } else if (scalar == Scalar::UInt32) {
+        out->sampleType = SampleType::Uint;
+    }
+    return scalar == Scalar::Float32 || scalar == Scalar::UInt32;
+}
+
+bool readResource(slang::VariableLayoutReflection* field, BindGroupLayoutEntry* out) {
+    slang::TypeLayoutReflection* layout = field->getTypeLayout();
+    slang::TypeReflection* type = field->getType();
+    if (type->getKind() == Kind::ConstantBuffer) {
+        out->type = BindingType::UniformBufferDynamic;
+        return true;
+    }
+    if (type->getKind() == Kind::SamplerState) {
+        out->type = BindingType::Sampler;
+        return true;
+    }
+    if (type->getKind() != Kind::Resource) return false;
+    const bool writable = type->getResourceAccess() != SLANG_RESOURCE_ACCESS_READ;
+    const unsigned shape = type->getResourceShape() & SLANG_RESOURCE_BASE_SHAPE_MASK;
+    if (shape != SLANG_STRUCTURED_BUFFER && shape != SLANG_BYTE_ADDRESS_BUFFER) {
+        return readTexture(type, writable, out);
+    }
+    out->type = writable ? BindingType::StorageBufferReadWrite : BindingType::StorageBufferRead;
+    if (shape == SLANG_STRUCTURED_BUFFER) {
+        out->structStride = static_cast<uint32_t>(layout->getElementTypeLayout()->getStride());
+    }
+    return true;
+}
+
+bool readGroup(slang::VariableLayoutReflection* block, ShaderStage stages, ShaderProgram* out,
+               std::string* messages) {
+    ShaderGroup group;
+    group.name = block->getName();
+    group.nativeSpace = static_cast<uint32_t>(block->getOffset(Category::SubElementRegisterSpace));
+    slang::TypeLayoutReflection* type = block->getTypeLayout()->getElementTypeLayout();
+    if (type->getKind() != Kind::Struct) return fail(messages, block->getName(), "not a struct");
+    for (unsigned i = 0; i < type->getFieldCount(); ++i) {
+        slang::VariableLayoutReflection* field = type->getFieldByIndex(i);
+        BindGroupLayoutEntry entry;
+        if (field->getCategoryCount() != 1 || !readResource(field, &entry)) {
+            return fail(messages, field->getName(), "this kind of binding isn't supported yet");
+        }
+        const Category category = field->getCategoryByIndex(0);
+        entry.nativeSlot = static_cast<uint32_t>(field->getOffset(category));
+        entry.slot = category == Category::DescriptorTableSlot ? entry.nativeSlot : i;
+        entry.stages = stages;
+        // WebGPU won't show writable storage to a vertex shader
+        if (entry.type == BindingType::StorageBufferReadWrite &&
+            hasAny(stages, ShaderStage::Vertex)) {
+            entry.stages = ShaderStage::Fragment;
+        }
+        group.entries.push_back(entry);
+        if (std::strcmp(field->getName(), "params") == 0 &&
+            entry.type == BindingType::UniformBufferDynamic && !readParams(field, out, messages)) {
+            return false;
+        }
+    }
+    out->groups.push_back(std::move(group));
+    return true;
+}
+
+bool readLayout(slang::ProgramLayout* layout, ShaderProgram* out, std::string* messages) {
+    ShaderStage stages = ShaderStage::None;
+    for (unsigned i = 0; i < layout->getEntryPointCount(); ++i) {
+        slang::EntryPointReflection* reflection = layout->getEntryPointByIndex(i);
+        ShaderEntryPoint entry;
+        entry.name = reflection->getName();
+        entry.stage = stageOf(reflection->getStage());
+        if (entry.stage == ShaderStage::None) {
+            return fail(messages, reflection->getName(), "this shader stage isn't supported");
+        }
+        if (entry.stage == ShaderStage::Compute) {
+            SlangUInt size[3] = {1, 1, 1};
+            reflection->getComputeThreadGroupSize(3, size);
+            for (int k = 0; k < 3; ++k) entry.workgroupSize[k] = static_cast<uint32_t>(size[k]);
+        }
+        stages = stages | entry.stage;
+        out->entryPoints.push_back(std::move(entry));
+    }
+    for (unsigned i = 0; i < layout->getParameterCount(); ++i) {
+        slang::VariableLayoutReflection* parameter = layout->getParameterByIndex(i);
+        slang::TypeLayoutReflection* type = parameter->getTypeLayout();
+        if (type->getKind() == Kind::ParameterBlock) {
+            if (!readGroup(parameter, stages, out, messages)) return false;
+        } else if (type->getKind() == Kind::ConstantBuffer) {
+            out->pushConstantBytes = static_cast<uint32_t>(type->getElementTypeLayout()->getSize());
+            out->pushConstantNativeSlot = parameter->getBindingIndex();
+        } else {
+            return fail(messages, parameter->getName(), "put this in a ParameterBlock");
+        }
+    }
+    return true;
+}
+
+}
+
+struct ShaderCompiler::Impl {
+    std::string directory;
+    Slang::ComPtr<slang::IGlobalSession> global;
+};
+
+const ShaderEntryPoint* ShaderProgram::find(ShaderStage stage) const {
+    for (const ShaderEntryPoint& entry : entryPoints) {
+        if (entry.stage == stage) return &entry;
+    }
+    return nullptr;
+}
+
+ShaderCompiler::ShaderCompiler(std::string directory) : impl_(std::make_unique<Impl>()) {
+    impl_->directory = std::move(directory);
+}
+
+ShaderCompiler::~ShaderCompiler() = default;
+
+std::string ShaderCompiler::path(const char* name) const {
+    return impl_->directory + "/" + name + ".slang";
+}
+
+bool ShaderCompiler::compile(Backend backend, const char* name, ShaderProgram* out,
+                             std::string* messages) {
+    if (!impl_->global && SLANG_FAILED(slang::createGlobalSession(impl_->global.writeRef()))) {
+        return fail(messages, name, "can't start Slang");
+    }
+    const Target format = targetFor(backend);
+    slang::CompilerOptionEntry options[1];
+    options[0].name = slang::CompilerOptionName::VulkanUseEntryPointName;
+    options[0].value.intValue0 = 1;
+    slang::TargetDesc target;
+    target.format = format.format;
+    target.profile = impl_->global->findProfile(format.profile);
+    target.compilerOptionEntries = options;
+    target.compilerOptionEntryCount = 1;
+    const char* const paths[] = {impl_->directory.c_str()};
+    slang::SessionDesc desc;
+    desc.targets = &target;
+    desc.targetCount = 1;
+    desc.defaultMatrixLayoutMode = SLANG_MATRIX_LAYOUT_COLUMN_MAJOR;
+    desc.searchPaths = paths;
+    desc.searchPathCount = 1;
+
+    // a new session each time, because a session never rereads a file
+    Slang::ComPtr<slang::ISession> session;
+    if (SLANG_FAILED(impl_->global->createSession(desc, session.writeRef()))) {
+        return fail(messages, name, "can't start a Slang session");
+    }
+    Slang::ComPtr<slang::IBlob> diagnostics;
+    slang::IModule* module = session->loadModule(name, diagnostics.writeRef());
+    append(messages, diagnostics);
+    if (!module) return false;
+
+    std::vector<Slang::ComPtr<slang::IEntryPoint>> entries(module->getDefinedEntryPointCount());
+    std::vector<slang::IComponentType*> parts = {module};
+    for (size_t i = 0; i < entries.size(); ++i) {
+        module->getDefinedEntryPoint(static_cast<SlangInt32>(i), entries[i].writeRef());
+        parts.push_back(entries[i]);
+    }
+    Slang::ComPtr<slang::IComponentType> composite;
+    Slang::ComPtr<slang::IComponentType> linked;
+    diagnostics.setNull();
+    SlangResult result =
+        session->createCompositeComponentType(parts.data(), static_cast<SlangInt>(parts.size()),
+                                              composite.writeRef(), diagnostics.writeRef());
+    append(messages, diagnostics);
+    diagnostics.setNull();
+    if (SLANG_SUCCEEDED(result))
+        result = composite->link(linked.writeRef(), diagnostics.writeRef());
+    append(messages, diagnostics);
+    if (SLANG_FAILED(result)) return false;
+
+    ShaderProgram program;
+    if (!readLayout(linked->getLayout(), &program, messages)) return false;
+    for (size_t i = 0; i < program.entryPoints.size(); ++i) {
+        Slang::ComPtr<slang::IBlob> code;
+        diagnostics.setNull();
+        result = linked->getEntryPointCode(static_cast<SlangInt>(i), 0, code.writeRef(),
+                                           diagnostics.writeRef());
+        append(messages, diagnostics);
+        if (SLANG_FAILED(result) || !code) return false;
+        const auto* bytes = static_cast<const uint8_t*>(code->getBufferPointer());
+        program.entryPoints[i].code.assign(bytes, bytes + code->getBufferSize());
+    }
+    for (SlangInt32 i = 0; i < module->getDependencyFileCount(); ++i) {
+        program.files.emplace_back(module->getDependencyFilePath(i));
+    }
+    *out = std::move(program);
+    return true;
+}
+
+}

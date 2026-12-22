@@ -117,6 +117,11 @@ target_include_directories(sameframe_camera PUBLIC app)
 target_include_directories(sameframe_camera SYSTEM PUBLIC third_party)
 sameframe_options(sameframe_camera)
 
+add_library(sameframe_shader STATIC src/shader/shader_compiler.cpp src/shader/shader_compiler.h)
+target_link_libraries(sameframe_shader PUBLIC sameframe_rhi PRIVATE slang::slang)
+target_include_directories(sameframe_shader PUBLIC src)
+sameframe_options(sameframe_shader)
+
 add_library(sameframe_demos STATIC
   app/backend.cpp
   app/backend.h
