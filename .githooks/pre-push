@@ -45,9 +45,13 @@ if [ ! -f build/debug/compile_commands.json ]; then
 elif ! command -v clang-tidy >/dev/null; then
     fail "clang-tidy isn't on PATH"
 else
-    git ls-files -z '*.cpp' ':!third_party' | xargs -0 clang-tidy -p build/debug --quiet ||
+    git ls-files -z '*.cpp' ':!third_party' | xargs -0 -P 8 -n 1 clang-tidy -p build/debug --quiet ||
         fail "clang-tidy found problems"
-    cmake --build --preset debug || fail "the debug build fails"
+    if cmake --build --preset debug; then
+        ctest --test-dir build/debug --output-on-failure || fail "tests fail"
+    else
+        fail "the debug build fails"
+    fi
 fi
 
 [ "$failed" -eq 0 ] || echo "pre-push: nothing was pushed" >&2
