@@ -93,6 +93,16 @@ T valueOf(const ShaderParams& params, const sf::ShaderProgram& program, const ch
     return value;
 }
 
+void testSavedWhileCompiling(const std::filesystem::path& file) {
+    write(file, "first");
+    FileWatch files;
+    files.watch({file.string()});
+    write(file, "second");
+    files.watch({file.string()});
+    check(files.changed(), "a file saved while compiling is noticed");
+    check(!files.changed(), "a change is only reported once");
+}
+
 void testReload(sf::Backend backend, const std::string& shaderDir) {
     const std::filesystem::path folder =
         std::filesystem::temp_directory_path() / (std::string("sameframe-") + backendName(backend));
@@ -100,6 +110,7 @@ void testReload(sf::Backend backend, const std::string& shaderDir) {
     std::filesystem::create_directories(folder, error);
     std::filesystem::copy_file(shaderDir + "/ui.slang", folder / "ui.slang",
                                std::filesystem::copy_options::overwrite_existing, error);
+    testSavedWhileCompiling(folder / "saved.txt");
     write(folder / "shared.slang", kShared);
     write(folder / "live.slang", kShader);
 
