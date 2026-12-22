@@ -1,6 +1,5 @@
 #include "gpu_sort/sort_plan.h"
 
-#include <algorithm>
 #include <initializer_list>
 
 namespace sameframe {
@@ -19,8 +18,9 @@ constexpr uint32_t kMaxGroups = 65535;
 uint32_t divideUp(uint32_t a, uint32_t b) { return a / b + (a % b != 0 ? 1 : 0); }
 
 void setGroups(SortStep* step, uint32_t groups) {
-    step->groupsX = std::min(groups, kMaxGroups);
-    step->groupsY = divideUp(groups, step->groupsX);
+    // even rows, because spare groups still cost time
+    step->groupsY = divideUp(groups, kMaxGroups);
+    step->groupsX = divideUp(groups, step->groupsY);
 }
 
 SortStep makeStep(SortShader shader, std::initializer_list<uint32_t> buffers) {

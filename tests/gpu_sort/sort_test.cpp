@@ -48,6 +48,13 @@ sf::Result submitSort(sf::Device& device, const SortJob& job, int times) {
     return result;
 }
 
+// 16M values need 65,536 groups, one more than fits in a row
+bool splitsEvenly() {
+    sf::SortPlan plan;
+    return sf::planScan(1u << 24, &plan) && plan.steps[0].groupsX == 32768 &&
+           plan.steps[0].groupsY == 2;
+}
+
 bool startsWith(const std::vector<uint32_t>& words, const std::vector<uint32_t>& expected) {
     return words.size() >= expected.size() &&
            std::equal(expected.begin(), expected.end(), words.begin());
@@ -114,6 +121,10 @@ int main(int argc, char** argv) {
     if (argc != 3 || !parseBackend(argv[2], &desc.backend)) return 2;
     std::vector<sf::SortCase> cases = sf::makeSortCases();
     if (cases.empty()) return 1;
+    if (!splitsEvenly()) {
+        std::printf("a 16M prefix sum runs more groups than it needs\n");
+        return 1;
+    }
 
     int errors = 0;
     desc.log = onLog;
