@@ -2,7 +2,7 @@
 
 A graphics testbed that draws the same frame through Vulkan, D3D12, WebGPU and Metal, side by side, so the APIs can be compared. Shaders are written once in Slang.
 
-It's early days. So far it draws one triangle, with Vulkan, WebGPU, or D3D12 on Windows. Start with [the RHI header](include/sameframe/rhi.h).
+It's early days. So far it spins a grid of cubes with Vulkan, WebGPU and, on Windows, D3D12, all at once in one window. Start with [the RHI header](include/sameframe/rhi.h).
 
 ## Setup
 
@@ -16,9 +16,15 @@ ctest --test-dir build/debug
 build/debug/sameframe
 ```
 
-`--backend d3d12` picks D3D12. `sameframe --image out.png` writes one frame to a file instead of opening a window. `image_compare a.png b.png --heat-map diff.png` compares two images.
+Each backend gets its own pane, and they all draw the same frame with the same camera. Drag with the left mouse button to orbit, drag with the right to pan, and scroll to zoom.
 
-`--backend webgpu` picks WebGPU. It runs on a prebuilt copy of Google's Dawn that CMake downloads. Leave it out with `-DSAMEFRAME_WEBGPU=OFF`.
+- `--backend vulkan,d3d12` picks which ones to show, and `--backend vulkan` shows just one.
+- `--demo triangle` draws one triangle instead.
+- `--image out.png` writes one frame per backend to `out-vulkan.png` and so on, instead of opening a window. With one backend it writes `out.png`.
+
+`image_compare a.png b.png --heat-map diff.png` compares two images.
+
+WebGPU runs on a prebuilt copy of Google's Dawn that CMake downloads. Leave it out with `-DSAMEFRAME_WEBGPU=OFF`.
 
 ## Licence
 

@@ -112,22 +112,38 @@ if(WIN32)
        DESTINATION ${CMAKE_BINARY_DIR}/D3D12)
 endif()
 
-add_library(sameframe_demos STATIC app/backend.cpp app/backend.h app/files.cpp app/files.h app/triangle.cpp app/triangle.h)
-target_include_directories(sameframe_demos PUBLIC app)
-target_link_libraries(sameframe_demos PUBLIC sameframe_rhi sameframe_image)
-sameframe_options(sameframe_demos)
-sameframe_shader(sameframe_demos shaders/triangle.slang vertexMain vertex)
-sameframe_shader(sameframe_demos shaders/triangle.slang fragmentMain fragment)
-
-add_executable(sameframe app/main.cpp app/window.cpp app/window.h)
-target_link_libraries(sameframe PRIVATE sameframe_demos SDL3::SDL3)
-target_compile_definitions(sameframe PRIVATE SDL_MAIN_HANDLED)
-sameframe_options(sameframe)
-
 add_library(sameframe_camera STATIC app/camera.cpp app/camera_controllers.cpp app/camera_preset.cpp)
 target_include_directories(sameframe_camera PUBLIC app)
 target_include_directories(sameframe_camera SYSTEM PUBLIC third_party)
 sameframe_options(sameframe_camera)
+
+add_library(sameframe_demos STATIC
+  app/backend.cpp
+  app/backend.h
+  app/cube.cpp
+  app/cube.h
+  app/demo.cpp
+  app/demo.h
+  app/files.cpp
+  app/files.h
+  app/triangle.cpp
+  app/triangle.h)
+target_include_directories(sameframe_demos PUBLIC app)
+target_link_libraries(sameframe_demos PUBLIC sameframe_rhi sameframe_image sameframe_camera)
+sameframe_options(sameframe_demos)
+sameframe_shader(sameframe_demos shaders/cube.slang vertexMain vertex)
+sameframe_shader(sameframe_demos shaders/cube.slang fragmentMain fragment)
+sameframe_shader(sameframe_demos shaders/triangle.slang vertexMain vertex)
+sameframe_shader(sameframe_demos shaders/triangle.slang fragmentMain fragment)
+
+add_executable(sameframe app/main.cpp app/pane.cpp app/pane.h app/window.cpp app/window.h)
+target_link_libraries(sameframe PRIVATE sameframe_demos SDL3::SDL3)
+target_compile_definitions(sameframe PRIVATE SDL_MAIN_HANDLED)
+if(UNIX AND NOT APPLE)
+  find_package(X11 REQUIRED)
+  target_link_libraries(sameframe PRIVATE X11::X11)
+endif()
+sameframe_options(sameframe)
 
 enable_testing()
 add_library(rhi_usage OBJECT tests/rhi_usage.cpp)
@@ -137,6 +153,12 @@ sameframe_options(rhi_usage)
 add_executable(triangle_test tests/triangle_test.cpp)
 target_link_libraries(triangle_test PRIVATE sameframe_demos)
 sameframe_options(triangle_test)
+
+add_executable(same_image_test tests/same_image_test.cpp)
+target_link_libraries(same_image_test PRIVATE sameframe_demos)
+sameframe_options(same_image_test)
+add_test(NAME same_image COMMAND same_image_test "${CMAKE_BINARY_DIR}/shaders")
+set_tests_properties(same_image PROPERTIES SKIP_RETURN_CODE 77)
 
 add_executable(rhi_test tests/rhi_test.cpp)
 target_link_libraries(rhi_test PRIVATE sameframe_demos)

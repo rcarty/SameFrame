@@ -56,7 +56,9 @@ int main(int argc, char** argv) {
     // more frames than are in flight, so slots get reused
     for (int run = 0; run < 5; ++run) {
         sf::Image image;
-        if (renderTriangleImage(*created.device, argv[1], kSize, kSize, &image) != sf::Result::Ok) {
+        Triangle triangle;
+        if (renderDemoImage(*created.device, triangle, argv[1], {}, kSize, kSize, &image) !=
+            sf::Result::Ok) {
             ok = false;
             break;
         }

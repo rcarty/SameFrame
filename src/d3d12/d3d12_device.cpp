@@ -115,17 +115,23 @@ Result D3D12Device::init(const DeviceDesc& desc) {
 }
 
 Result D3D12Device::createFactory(const DeviceDesc& desc) {
+    // a private device, as Dawn would share a normal one and stop at its debug messages
+    Result result =
+        check(D3D12GetInterface(CLSID_D3D12DeviceFactory, IID_PPV_ARGS(&deviceFactory_)),
+              "D3D12GetInterface");
+    if (result != Result::Ok) return result;
+    deviceFactory_->SetFlags(D3D12_DEVICE_FACTORY_FLAG_DISALLOW_STORING_NEW_DEVICE_AS_SINGLETON);
     if (desc.nativeValidation) {
         ComPtr<ID3D12Debug> debug;
-        if (SUCCEEDED(D3D12GetDebugInterface(IID_PPV_ARGS(&debug)))) {
+        if (SUCCEEDED(deviceFactory_->GetConfigurationInterface(CLSID_D3D12Debug,
+                                                                IID_PPV_ARGS(&debug)))) {
             debug->EnableDebugLayer();
         } else {
             log(LogLevel::Warning,
                 "D3D12 debug layer not found, check the D3D12 folder by the exe");
         }
     }
-    const Result result =
-        check(CreateDXGIFactory2(0, IID_PPV_ARGS(&factory_)), "CreateDXGIFactory2");
+    result = check(CreateDXGIFactory2(0, IID_PPV_ARGS(&factory_)), "CreateDXGIFactory2");
     if (result != Result::Ok) return result;
     BOOL tearing = FALSE;
     hasTearing_ = SUCCEEDED(factory_->CheckFeatureSupport(DXGI_FEATURE_PRESENT_ALLOW_TEARING,
@@ -147,7 +153,8 @@ Result D3D12Device::pickAdapter(const DeviceDesc& desc) {
         const bool software = (info.Flags & DXGI_ADAPTER_FLAG3_SOFTWARE) != 0;
         if (!std::strstr(name, wanted) || (software && !*wanted)) continue;
         ComPtr<ID3D12Device10> candidate;
-        if (FAILED(D3D12CreateDevice(adapter.Get(), kFeatureLevel, IID_PPV_ARGS(&candidate)))) {
+        if (FAILED(deviceFactory_->CreateDevice(adapter.Get(), kFeatureLevel,
+                                                IID_PPV_ARGS(&candidate)))) {
             continue;
         }
         if (!hasRequiredFeatures(candidate.Get())) continue;

@@ -1,24 +1,18 @@
 #pragma once
 
-#include <cstdint>
 #include <string>
 
-#include "image/image.h"
+#include "demo.h"
 #include "sameframe/rhi.h"
 
-class Triangle {
+class Triangle : public Demo {
 public:
     sameframe::Result init(sameframe::Device& device, const std::string& shaderDir,
-                           sameframe::Format format);
-    void shutdown(sameframe::Device& device);
-
-    // leaves the target in Access::ColorTarget
-    void record(sameframe::CommandList& cmd, sameframe::TextureHandle target,
-                sameframe::TextureViewHandle view) const;
+                           sameframe::Format format) override;
+    void shutdown(sameframe::Device& device) override;
+    void record(sameframe::CommandList& cmd, const DemoFrame& frame,
+                const DemoTarget& target) const override;
 
 private:
     sameframe::PipelineHandle pipeline_;
 };
-
-sameframe::Result renderTriangleImage(sameframe::Device& device, const std::string& shaderDir,
-                                      uint32_t width, uint32_t height, sameframe::Image* out);

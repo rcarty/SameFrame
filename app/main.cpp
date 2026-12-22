@@ -1,19 +1,27 @@
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_main.h>
 
+#include <algorithm>
+#include <cctype>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <memory>
 #include <string>
+#include <vector>
 
 #include "backend.h"
+#include "camera_controllers.h"
+#include "demo.h"
+#include "pane.h"
 #include "sameframe/rhi.h"
-#include "triangle.h"
 #include "window.h"
 
 namespace sf = sameframe;
 
 namespace {
+
+using Panes = std::vector<std::unique_ptr<Pane>>;
 
 constexpr uint32_t kWidth = 1280;
 constexpr uint32_t kHeight = 720;
@@ -21,18 +29,30 @@ constexpr uint32_t kHeight = 720;
 struct Options {
     std::string image;
     std::string adapter;
-    sf::Backend backend = sf::Backend::Vulkan;
+    std::string demo = "cube";
+    std::vector<sf::Backend> backends;  // empty means all that work here
     int frames = 0;
 };
 
-void onLog(sf::LogLevel level, const char* message, void* user) {
-    constexpr const char* kNames[] = {"info", "warning", "error"};
-    std::fprintf(stderr, "%s: %s\n", kNames[static_cast<size_t>(level)], message);
-    if (level == sf::LogLevel::Error) *static_cast<bool*>(user) = true;
-}
+struct App {
+    SDL_Window* window = nullptr;
+    sf::OrbitController orbit;
+    DemoFrame frame;
+    bool running = true;
+};
 
-void onDevice(sf::Result /*result*/, sf::Device* device, void* user) {
-    *static_cast<sf::Device**>(user) = device;
+bool parseBackends(const std::string& text, std::vector<sf::Backend>* out) {
+    out->clear();
+    if (text == "all") return true;
+    size_t start = 0;
+    while (start <= text.size()) {
+        const size_t end = std::min(text.find(',', start), text.size());
+        sf::Backend backend = sf::Backend::Vulkan;
+        if (!parseBackend(text.substr(start, end - start).c_str(), &backend)) return false;
+        out->push_back(backend);
+        start = end + 1;
+    }
+    return true;
 }
 
 bool parseOptions(int argc, char** argv, Options* out) {
@@ -42,15 +62,18 @@ bool parseOptions(int argc, char** argv, Options* out) {
             out->image = value;
         } else if (value && std::strcmp(argv[i], "--adapter") == 0) {
             out->adapter = value;
+        } else if (value && std::strcmp(argv[i], "--demo") == 0 && makeDemo(value)) {
+            out->demo = value;
         } else if (value && std::strcmp(argv[i], "--backend") == 0 &&
-                   parseBackend(value, &out->backend)) {
+                   parseBackends(value, &out->backends)) {
             continue;
         } else if (value && std::strcmp(argv[i], "--frames") == 0) {
             out->frames = static_cast<int>(std::strtol(value, nullptr, 10));
         } else {
             std::fprintf(stderr,
-                         "usage: sameframe [--backend vulkan|d3d12|webgpu|metal] [--adapter name] "
-                         "[--image file.png] [--frames n]\n");
+                         "usage: sameframe [--backend all|vulkan,d3d12,webgpu,metal] "
+                         "[--demo cube|triangle] [--adapter name] [--image file.png] "
+                         "[--frames n]\n");
             return false;
         }
     }
@@ -62,106 +85,130 @@ std::string shaderDirectory() {
     return std::string(base ? base : "") + "shaders";
 }
 
-bool writeImage(sf::Device& device, const std::string& path) {
-    sf::Image image;
-    if (renderTriangleImage(device, shaderDirectory(), kWidth, kHeight, &image) != sf::Result::Ok) {
-        return false;
+bool createPanes(const Options& options, Panes* out) {
+    std::vector<sf::Backend> backends = options.backends;
+    if (backends.empty()) {
+        const sf::Span<const sf::Backend> compiled = sf::compiledBackends();
+        backends.assign(compiled.begin(), compiled.end());
     }
-    std::string error;
-    if (sf::savePng(path.c_str(), image, &error)) return true;
-    std::fprintf(stderr, "can't write %s: %s\n", path.c_str(), error.c_str());
-    return false;
+    for (const sf::Backend backend : backends) {
+        auto pane = std::make_unique<Pane>(
+            PaneDesc{backend, options.adapter, options.demo, shaderDirectory()});
+        const sf::Result result = pane->createDevice();
+        if (result == sf::Result::Unsupported && options.backends.empty()) {
+            std::fprintf(stderr, "skipping %s, it doesn't work here\n", backendName(backend));
+            continue;
+        }
+        if (result != sf::Result::Ok) return false;
+        std::printf("%s on %s\n", backendName(backend), pane->device().caps().adapterName);
+        out->push_back(std::move(pane));
+    }
+    return !out->empty();
 }
 
-sf::Result drawFrame(sf::Device& device, sf::SurfaceHandle surface, const Triangle& triangle) {
-    const sf::Result begun = device.beginFrame();
-    if (begun != sf::Result::Ok) return begun;
-    sf::SurfaceImage image;
-    sf::Result result = device.acquire(surface, &image);
-    if (result == sf::Result::Ok) {
-        sf::CommandList* cmd = device.beginCommands("window");
-        if (cmd) {
-            triangle.record(*cmd, image.texture, image.view);
-            sf::TextureBarrier toPresent[1];
-            toPresent[0].texture = image.texture;
-            toPresent[0].before = sf::Access::ColorTarget;
-            toPresent[0].after = sf::Access::Present;
-            cmd->barrier({}, toPresent);
-            sf::CommandList* const lists[] = {cmd};
-            result = device.submit(lists);
-            if (result == sf::Result::Ok) result = device.present(surface);
-        } else {
-            result = sf::Result::OutOfMemory;
+// out.png becomes out-vulkan.png and so on when there are several
+std::string imagePath(const std::string& path, const Pane& pane, bool several) {
+    if (!several) return path;
+    const size_t slash = path.find_last_of("/\\");
+    const size_t dot = path.rfind('.');
+    const bool hasExtension =
+        dot != std::string::npos && (slash == std::string::npos || dot > slash);
+    const size_t split = hasExtension ? dot : path.size();
+    std::string name = backendName(pane.backend());
+    for (char& c : name) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    return path.substr(0, split) + "-" + name + path.substr(split);
+}
+
+bool writeImages(const Panes& panes, const DemoFrame& frame, const std::string& path) {
+    for (const auto& pane : panes) {
+        if (!pane->renderImage(frame, kWidth, kHeight, imagePath(path, *pane, panes.size() > 1))) {
+            return false;
         }
     }
-    device.endFrame();
-    return result;
+    return true;
 }
 
-bool runWindow(sf::Device& device, int frameLimit) {
-    SDL_Window* window =
-        SDL_CreateWindow("SameFrame", static_cast<int>(kWidth), static_cast<int>(kHeight),
-                         SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY);
-    if (!window) {
-        std::fprintf(stderr, "can't open a window: %s\n", SDL_GetError());
-        return false;
-    }
-    const std::string title = std::string("SameFrame: ") + backendName(device.caps().backend) +
-                              " on " + device.caps().adapterName;
-    SDL_SetWindowTitle(window, title.c_str());
-
+Rect paneRect(SDL_Window* window, size_t index, size_t count) {
     int width = 0;
     int height = 0;
     SDL_GetWindowSizeInPixels(window, &width, &height);
-    sf::SurfaceDesc desc;
-    desc.width = static_cast<uint32_t>(width);
-    desc.height = static_cast<uint32_t>(height);
-    sf::SurfaceHandle surface;
-    Triangle triangle;
-    bool ok = nativeWindow(window, &desc.window) &&
-              device.createSurface(desc, &surface) == sf::Result::Ok;
+    const size_t left = static_cast<size_t>(width) * index / count;
+    const size_t right = static_cast<size_t>(width) * (index + 1) / count;
+    return {static_cast<uint32_t>(left), 0, static_cast<uint32_t>(right - left),
+            static_cast<uint32_t>(height)};
+}
 
-    sf::Format format = sf::Format::Unknown;
-    bool running = ok;
-    for (int frame = 0; running && (frameLimit == 0 || frame < frameLimit); ++frame) {
+void moveCamera(App& app, const SDL_Event& event) {
+    sf::OrbitInput input;
+    if (event.type == SDL_EVENT_MOUSE_MOTION) {
+        int height = 0;
+        SDL_GetWindowSize(app.window, nullptr, &height);
+        if (height <= 0) return;
+        const sf::Vec2 drag =
+            sf::vec2(event.motion.xrel, event.motion.yrel) / static_cast<float>(height);
+        if ((event.motion.state & SDL_BUTTON_LMASK) != 0) {
+            input.rotate = drag;
+        } else if ((event.motion.state & (SDL_BUTTON_RMASK | SDL_BUTTON_MMASK)) != 0) {
+            input.pan = drag;
+        }
+    } else if (event.type == SDL_EVENT_MOUSE_WHEEL) {
+        input.zoom = event.wheel.y;
+    }
+    app.orbit.update(app.frame.camera, input);
+}
+
+void handleEvent(App& app, const SDL_Event& event) {
+    if (event.type == SDL_EVENT_QUIT) app.running = false;
+    if (event.type == SDL_EVENT_KEY_DOWN && event.key.key == SDLK_ESCAPE) app.running = false;
+    moveCamera(app, event);
+}
+
+std::string windowTitle(const Panes& panes) {
+    std::string title = "SameFrame: ";
+    for (size_t i = 0; i < panes.size(); ++i) {
+        if (i > 0) title += " | ";
+        title += backendName(panes[i]->backend());
+    }
+    return title;
+}
+
+bool drawPanes(const Panes& panes, const App& app) {
+    bool ok = true;
+    for (size_t i = 0; i < panes.size(); ++i) {
+        const Rect rect = paneRect(app.window, i, panes.size());
+        if (rect != panes[i]->rect()) ok = panes[i]->move(rect) && ok;
+    }
+    for (const auto& pane : panes) ok = ok && pane->draw(app.frame);
+    for (const auto& pane : panes) ok = pane->present() && ok;
+    return ok;
+}
+
+bool runLoop(App& app, const Panes& panes, int frameLimit) {
+    const auto limit = static_cast<uint64_t>(frameLimit);
+    while (app.running && (limit == 0 || app.frame.number < limit)) {
         SDL_Event event;
-        while (SDL_PollEvent(&event)) {
-            if (event.type == SDL_EVENT_QUIT) running = false;
-            if (event.type == SDL_EVENT_KEY_DOWN && event.key.key == SDLK_ESCAPE) running = false;
-        }
-        if (format != device.surfaceFormat(surface)) {
-            format = device.surfaceFormat(surface);
-            triangle.shutdown(device);
-            ok = triangle.init(device, shaderDirectory(), format) == sf::Result::Ok;
-            if (!ok) break;
-        }
-        int newWidth = 0;
-        int newHeight = 0;
-        SDL_GetWindowSizeInPixels(window, &newWidth, &newHeight);
-        if (newWidth != width || newHeight != height) {
-            width = newWidth;
-            height = newHeight;
-            device.resizeSurface(surface, static_cast<uint32_t>(width),
-                                 static_cast<uint32_t>(height));
-        }
-        if ((SDL_GetWindowFlags(window) & SDL_WINDOW_MINIMIZED) != 0) {
+        while (SDL_PollEvent(&event)) handleEvent(app, event);
+        if ((SDL_GetWindowFlags(app.window) & SDL_WINDOW_MINIMIZED) != 0) {
             SDL_WaitEventTimeout(nullptr, 100);
             continue;
         }
-        sf::Result result = drawFrame(device, surface, triangle);
-        // restoring a minimised window needs this even though its size is the same
-        if (result == sf::Result::SurfaceOutdated) {
-            result = device.resizeSurface(surface, static_cast<uint32_t>(width),
-                                          static_cast<uint32_t>(height));
-        }
-        ok = result == sf::Result::Ok || result == sf::Result::NotReady;
-        running = running && ok;
-    }
 
-    triangle.shutdown(device);
-    device.destroy(surface);
-    SDL_DestroyWindow(window);
-    return ok;
+        // the UI frame starts here
+
+        if (!drawPanes(panes, app)) return false;
+        ++app.frame.number;
+    }
+    return true;
+}
+
+bool openPanes(SDL_Window* window, const Panes& panes) {
+    const bool child = panes.size() > 1;
+    for (size_t i = 0; i < panes.size(); ++i) {
+        if (panes[i]->openWindow(window, paneRect(window, i, panes.size()), child)) continue;
+        std::fprintf(stderr, "can't open a pane for %s\n", backendName(panes[i]->backend()));
+        return false;
+    }
+    return true;
 }
 
 }
@@ -169,26 +216,36 @@ bool runWindow(sf::Device& device, int frameLimit) {
 int main(int argc, char** argv) {
     Options options;
     if (!parseOptions(argc, argv, &options)) return 2;
-    const bool headless = !options.image.empty();
-    if (!headless && !SDL_Init(SDL_INIT_VIDEO)) {
-        std::fprintf(stderr, "can't start SDL: %s\n", SDL_GetError());
-        return 1;
-    }
 
-    bool sawError = false;
-    sf::DeviceDesc desc;
-    desc.backend = options.backend;
-    desc.adapterName = options.adapter.c_str();
-    desc.log = onLog;
-    desc.logUser = &sawError;
-    sf::Device* device = nullptr;
-    sf::createDevice(desc, onDevice, reinterpret_cast<void*>(&device));
-    bool ok = device != nullptr;
-    if (ok) {
-        std::printf("%s on %s\n", backendName(device->caps().backend), device->caps().adapterName);
-        ok = headless ? writeImage(*device, options.image) : runWindow(*device, options.frames);
+    App app;
+    sf::lookAt(app.frame.camera, sf::vec3(0.0f, -0.4f, -1.0f));
+    app.orbit.focus(app.frame.camera, sf::vec3(0.0f, 0.0f, 0.0f), 8.0f);
+
+    Panes panes;
+    bool ok = createPanes(options, &panes);
+    if (ok && !options.image.empty()) {
+        ok = writeImages(panes, app.frame, options.image);
+    } else if (ok) {
+        // Wayland has no child windows, so side by side goes through XWayland
+        if (panes.size() > 1) SDL_SetHint(SDL_HINT_VIDEO_DRIVER, "windows,x11");
+        if (SDL_Init(SDL_INIT_VIDEO)) {
+            app.window = SDL_CreateWindow(windowTitle(panes).c_str(), static_cast<int>(kWidth),
+                                          static_cast<int>(kHeight),
+                                          SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY);
+        }
+        if (app.window) {
+            SDL_SetWindowMinimumSize(app.window, 320, 180);
+            ok = openPanes(app.window, panes) && runLoop(app, panes, options.frames);
+        } else {
+            std::fprintf(stderr, "can't open a window: %s\n", SDL_GetError());
+            ok = false;
+        }
     }
-    sf::destroyDevice(device);
+    for (const auto& pane : panes) {
+        pane->close();
+        ok = ok && !pane->sawError();
+    }
+    SDL_DestroyWindow(app.window);
     SDL_Quit();
-    return ok && !sawError ? 0 : 1;
+    return ok ? 0 : 1;
 }

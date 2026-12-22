@@ -379,6 +379,7 @@ private:
     Caps caps_;
     uint64_t timestampFrequency_ = 1;
 
+    ComPtr<ID3D12DeviceFactory> deviceFactory_;
     ComPtr<IDXGIFactory6> factory_;
     ComPtr<ID3D12CommandQueue> queue_;
     ComPtr<ID3D12Fence> fence_;
