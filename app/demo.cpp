@@ -5,6 +5,7 @@
 #include <vector>
 
 #include "cube.h"
+#include "mpm.h"
 #include "shader_params.h"
 #include "triangle.h"
 
@@ -12,7 +13,7 @@ namespace sf = sameframe;
 
 namespace {
 
-constexpr const char* kNames[] = {"cube", "triangle"};
+constexpr const char* kNames[] = {"cube", "mpm", "triangle"};
 
 struct Readback {
     sf::Image* image = nullptr;
@@ -47,6 +48,7 @@ sf::Span<const char* const> demoNames() { return kNames; }
 
 std::unique_ptr<Demo> makeDemo(const DemoOptions& options) {
     if (options.name == "cube") return std::make_unique<Cube>();
+    if (options.name == "mpm") return std::make_unique<Mpm>();
     if (options.name == "triangle") return std::make_unique<Triangle>();
     return nullptr;
 }

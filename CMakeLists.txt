@@ -153,6 +153,10 @@ add_library(sameframe_demos STATIC
   app/gpu_timer.h
   app/live_shader.cpp
   app/live_shader.h
+  app/mpm.cpp
+  app/mpm.h
+  app/mpm_scene.cpp
+  app/mpm_scene.h
   app/program_layout.cpp
   app/program_layout.h
   app/shader_params.cpp
@@ -214,6 +218,14 @@ add_executable(gpu_sort_test tests/gpu_sort/sort_test.cpp tests/gpu_sort/sort_ca
   tests/gpu_sort/sort_harness.cpp)
 target_link_libraries(gpu_sort_test PRIVATE sameframe_demos)
 sameframe_options(gpu_sort_test)
+
+add_executable(mpm_test tests/mpm_test.cpp tests/gpu_sort/sort_harness.cpp)
+target_link_libraries(mpm_test PRIVATE sameframe_demos)
+sameframe_options(mpm_test)
+foreach(material jelly sand snow liquid)
+  add_test(NAME mpm_${material} COMMAND mpm_test "${CMAKE_SOURCE_DIR}/shaders" ${material})
+  set_tests_properties(mpm_${material} PROPERTIES SKIP_RETURN_CODE 77)
+endforeach()
 
 add_executable(gpu_sort_bench tests/gpu_sort/sort_bench.cpp tests/gpu_sort/sort_cases.cpp
   tests/gpu_sort/sort_harness.cpp)
