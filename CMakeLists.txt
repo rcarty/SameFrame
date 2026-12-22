@@ -10,13 +10,20 @@ set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 string(REPLACE "/EHsc" "" CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS}")
 
 option(SAMEFRAME_ASAN "Build with AddressSanitizer" OFF)
+option(SAMEFRAME_WEBGPU "Build the WebGPU backend, downloads a prebuilt Dawn" ON)
 
 set(SAMEFRAME_BACKENDS vulkan)
 if(WIN32)
   list(APPEND SAMEFRAME_BACKENDS d3d12)
 endif()
+if(SAMEFRAME_WEBGPU)
+  list(APPEND SAMEFRAME_BACKENDS webgpu)
+endif()
 
 include(cmake/third_party.cmake)
+if(SAMEFRAME_WEBGPU)
+  include(cmake/dawn.cmake)
+endif()
 include(cmake/slang.cmake)
 
 # covers every target below, as MSVC can't link a mix
@@ -69,6 +76,17 @@ add_library(sameframe_rhi STATIC
   src/vulkan/vulkan_surface.cpp)
 target_include_directories(sameframe_rhi PUBLIC include PRIVATE src)
 target_link_libraries(sameframe_rhi PRIVATE sameframe_vma)
+if(SAMEFRAME_WEBGPU)
+  target_sources(sameframe_rhi PRIVATE
+    src/webgpu/webgpu_commands.cpp
+    src/webgpu/webgpu_convert.cpp
+    src/webgpu/webgpu_device.cpp
+    src/webgpu/webgpu_internal.h
+    src/webgpu/webgpu_resources.cpp
+    src/webgpu/webgpu_surface.cpp)
+  target_compile_definitions(sameframe_rhi PRIVATE SAMEFRAME_WEBGPU)
+  target_link_libraries(sameframe_rhi PRIVATE dawn::webgpu_dawn)
+endif()
 sameframe_options(sameframe_rhi)
 
 if(WIN32)
