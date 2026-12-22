@@ -193,9 +193,12 @@ void drawPanel(const Panes& panes, ShaderParams& params) {
         ImGui::EndTable();
     }
     params.drawUi();
+    std::string last;
     for (const auto& pane : panes) {
         const std::string messages = pane->messages();
-        if (messages.empty()) continue;
+        // a broken shader usually says the same thing for every backend
+        if (messages.empty() || messages == last) continue;
+        last = messages;
         ImGui::SeparatorText(backendName(pane->backend()));
         ImGui::TextUnformatted(messages.c_str());
     }
