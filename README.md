@@ -23,11 +23,14 @@ Save a file in `shaders` while it runs and every pane picks it up. If it doesn't
 - `--backend vulkan,d3d12` picks which ones to show, and `--backend vulkan` shows just one.
 - `--demo triangle` draws one triangle instead.
 - `--demo mpm` drops a marble knot made of particles onto the floor. Its material slider goes from jelly (0) to sand, snow and liquid (3).
+- `--demo gltf` draws a glTF scene with metal and roughness materials and one directional light. `--scene file.glb` picks the file, and without it you get the test scene in `assets`.
 - `--image out.png` writes one frame per backend to `out-vulkan.png` and so on, instead of opening a window. With one backend it writes `out.png`.
 
 `image_compare a.png b.png --heat-map diff.png` compares two images.
 
 WebGPU runs on a prebuilt copy of Google's Dawn that CMake downloads. Leave it out with `-DSAMEFRAME_WEBGPU=OFF`.
+
+glTF files can be `.gltf` or `.glb`, with PNG or JPEG textures. Animation, skins, morph targets, vertex colours, a second set of texture coordinates and compressed files aren't supported yet, and the loader says so when it skips something. `tools/make_test_scene.py` writes the test scene.
 
 ## Licence
 

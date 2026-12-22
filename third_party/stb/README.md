@@ -1,0 +1,1 @@
+Unmodified copy of `stb_image.h` 2.34 from [stb](https://github.com/nothings/stb) at commit `21866938dc8288aec83f31bb02e655a0d3847cd7`, MIT or public domain, with the licence at the end of the file. Its code is compiled in `app/gltf_libraries.cpp`.

@@ -136,6 +136,9 @@ target_include_directories(imgui SYSTEM PUBLIC ${imgui_SOURCE_DIR} ${imgui_SOURC
 target_compile_definitions(imgui PUBLIC IMGUI_DISABLE_OBSOLETE_FUNCTIONS IMGUI_DISABLE_DEMO_WINDOWS)
 target_link_libraries(imgui PUBLIC SDL3::SDL3)
 
+add_library(gltf_libraries STATIC app/gltf_libraries.cpp)
+target_include_directories(gltf_libraries SYSTEM PUBLIC third_party)
+
 add_library(sameframe_demos STATIC
   app/backend.cpp
   app/backend.h
@@ -147,10 +150,16 @@ add_library(sameframe_demos STATIC
   app/file_watch.h
   app/files.cpp
   app/files.h
+  app/gltf_demo.cpp
+  app/gltf_demo.h
+  app/gltf_scene.cpp
+  app/gltf_scene.h
   app/gpu_sort.cpp
   app/gpu_sort.h
   app/gpu_timer.cpp
   app/gpu_timer.h
+  app/gpu_upload.cpp
+  app/gpu_upload.h
   app/live_shader.cpp
   app/live_shader.h
   app/mpm.cpp
@@ -168,7 +177,9 @@ add_library(sameframe_demos STATIC
   src/gpu_sort/sort_plan.cpp
   src/gpu_sort/sort_plan.h)
 target_include_directories(sameframe_demos PUBLIC app src)
-target_link_libraries(sameframe_demos PUBLIC sameframe_shader sameframe_image sameframe_camera imgui)
+target_link_libraries(sameframe_demos PUBLIC sameframe_shader sameframe_image sameframe_camera imgui
+  PRIVATE gltf_libraries)
+target_compile_definitions(sameframe_demos PRIVATE SAMEFRAME_ASSET_DIR="${CMAKE_SOURCE_DIR}/assets")
 sameframe_options(sameframe_demos)
 sameframe_shader(sameframe_demos shaders/gpu_sort/radix_histogram.slang radixHistogram compute)
 sameframe_shader(sameframe_demos shaders/gpu_sort/radix_scatter.slang radixScatter compute)
@@ -201,6 +212,11 @@ target_link_libraries(same_image_test PRIVATE sameframe_demos)
 sameframe_options(same_image_test)
 add_test(NAME same_image COMMAND same_image_test "${CMAKE_SOURCE_DIR}/shaders")
 set_tests_properties(same_image PROPERTIES SKIP_RETURN_CODE 77)
+
+add_executable(gltf_test tests/gltf_test.cpp)
+target_link_libraries(gltf_test PRIVATE sameframe_demos)
+sameframe_options(gltf_test)
+add_test(NAME gltf COMMAND gltf_test "${CMAKE_SOURCE_DIR}/shaders" "${CMAKE_SOURCE_DIR}/assets/materials.glb")
 
 add_executable(rhi_test tests/rhi_test.cpp)
 target_link_libraries(rhi_test PRIVATE sameframe_demos)
