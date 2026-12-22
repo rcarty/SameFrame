@@ -1,0 +1,54 @@
+#!/bin/sh
+# turn on with: git config core.hooksPath .githooks
+set -u
+cd "$(git rev-parse --show-toplevel)" || exit 1
+
+if [ "${OS:-}" = Windows_NT ] && [ -z "${VSDEV:-}" ] && ! command -v cl >/dev/null; then
+    export VSDEV=1
+    exec cmd //c "tools\\vsdev.cmd sh .githooks/pre-push"
+fi
+failed=0
+fail() {
+    echo "pre-push: $1" >&2
+    failed=1
+}
+
+pattern='^(feat|fix|docs|style|refactor|perf|test|build|ci|chore|revert)(\([a-z0-9-]+\))?!?: [^ ].*$'
+while read -r _ local_sha _ remote_sha; do
+    case "$local_sha" in *[!0]*) ;; *) continue ;; esac # branch delete
+    case "$remote_sha" in
+        *[!0]*) range="$remote_sha..$local_sha" ;;
+        *) range="$local_sha --not --remotes" ;;
+    esac
+    # shellcheck disable=SC2086
+    commits=$(git rev-list --no-merges $range) || { fail "can't list the new commits, try git fetch"; continue; }
+    for sha in $commits; do
+        message=$(git log -1 --format=%B "$sha")
+        short=$(git log -1 --format='%h %s' "$sha")
+        [ "$(printf '%s\n' "$message" | wc -l)" -eq 1 ] || fail "commit message has more than one line: $short"
+        [ -z "$(git ls-tree "$sha" -- docs)" ] || fail "docs/ is for local planning notes, take it out of: $short"
+        printf '%s\n' "$message" | head -n 1 | grep -Eq "$pattern" || fail "not a conventional commit: $short"
+    done
+done
+
+[ -z "$(git status --porcelain)" ] || echo "pre-push: note, checking your working files, which have uncommitted changes" >&2
+
+if ! command -v clang-format >/dev/null; then
+    fail "clang-format isn't on PATH"
+else
+    git ls-files -z '*.h' '*.cpp' '*.mm' ':!third_party' | xargs -0 clang-format --dry-run -Werror ||
+        fail "formatting is off, run clang-format -i on the files above"
+fi
+
+if [ ! -f build/debug/compile_commands.json ]; then
+    fail "no debug build, run: cmake --preset debug"
+elif ! command -v clang-tidy >/dev/null; then
+    fail "clang-tidy isn't on PATH"
+else
+    git ls-files -z '*.cpp' ':!third_party' | xargs -0 clang-tidy -p build/debug --quiet ||
+        fail "clang-tidy found problems"
+    cmake --build --preset debug || fail "the debug build fails"
+fi
+
+[ "$failed" -eq 0 ] || echo "pre-push: nothing was pushed" >&2
+exit "$failed"
