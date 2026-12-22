@@ -2,7 +2,7 @@
 
 #include <vector>
 
-#include "files.h"
+#include "backend.h"
 
 namespace sf = sameframe;
 
@@ -29,8 +29,9 @@ void onRead(sf::Result result, const void* data, uint64_t /*size*/, void* user) 
 sf::Result Triangle::init(sf::Device& device, const std::string& shaderDir, sf::Format format) {
     std::vector<uint8_t> vertex;
     std::vector<uint8_t> fragment;
-    if (!readFile(shaderDir + "/triangle.vertexMain.spv", &vertex) ||
-        !readFile(shaderDir + "/triangle.fragmentMain.spv", &fragment)) {
+    const sf::Backend backend = device.caps().backend;
+    if (!readShader(backend, shaderDir, "triangle.vertexMain", &vertex) ||
+        !readShader(backend, shaderDir, "triangle.fragmentMain", &fragment)) {
         return sf::Result::InvalidArgument;
     }
     sf::ColorTargetState targets[1];

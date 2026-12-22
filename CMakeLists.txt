@@ -11,6 +11,8 @@ string(REPLACE "/EHsc" "" CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS}")
 
 option(SAMEFRAME_ASAN "Build with AddressSanitizer" OFF)
 
+set(SAMEFRAME_BACKENDS vulkan)
+
 include(cmake/third_party.cmake)
 include(cmake/slang.cmake)
 
@@ -66,7 +68,7 @@ target_include_directories(sameframe_rhi PUBLIC include PRIVATE src)
 target_link_libraries(sameframe_rhi PRIVATE sameframe_vma)
 sameframe_options(sameframe_rhi)
 
-add_library(sameframe_demos STATIC app/files.cpp app/files.h app/triangle.cpp app/triangle.h)
+add_library(sameframe_demos STATIC app/backend.cpp app/backend.h app/files.cpp app/files.h app/triangle.cpp app/triangle.h)
 target_include_directories(sameframe_demos PUBLIC app)
 target_link_libraries(sameframe_demos PUBLIC sameframe_rhi sameframe_image)
 sameframe_options(sameframe_demos)
@@ -91,8 +93,10 @@ sameframe_options(rhi_usage)
 add_executable(triangle_test tests/triangle_test.cpp)
 target_link_libraries(triangle_test PRIVATE sameframe_demos)
 sameframe_options(triangle_test)
-add_test(NAME triangle COMMAND triangle_test "${CMAKE_BINARY_DIR}/shaders")
-set_tests_properties(triangle PROPERTIES SKIP_RETURN_CODE 77)
+foreach(backend IN LISTS SAMEFRAME_BACKENDS)
+  add_test(NAME triangle_${backend} COMMAND triangle_test "${CMAKE_BINARY_DIR}/shaders" ${backend})
+  set_tests_properties(triangle_${backend} PROPERTIES SKIP_RETURN_CODE 77)
+endforeach()
 
 add_executable(image_compare_test tests/image_compare_test.cpp)
 target_link_libraries(image_compare_test PRIVATE sameframe_image)

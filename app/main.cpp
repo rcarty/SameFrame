@@ -6,6 +6,7 @@
 #include <cstring>
 #include <string>
 
+#include "backend.h"
 #include "sameframe/rhi.h"
 #include "triangle.h"
 #include "window.h"
@@ -20,6 +21,7 @@ constexpr uint32_t kHeight = 720;
 struct Options {
     std::string image;
     std::string adapter;
+    sf::Backend backend = sf::Backend::Vulkan;
     int frames = 0;
 };
 
@@ -40,11 +42,15 @@ bool parseOptions(int argc, char** argv, Options* out) {
             out->image = value;
         } else if (value && std::strcmp(argv[i], "--adapter") == 0) {
             out->adapter = value;
+        } else if (value && std::strcmp(argv[i], "--backend") == 0 &&
+                   parseBackend(value, &out->backend)) {
+            continue;
         } else if (value && std::strcmp(argv[i], "--frames") == 0) {
             out->frames = static_cast<int>(std::strtol(value, nullptr, 10));
         } else {
             std::fprintf(stderr,
-                         "usage: sameframe [--image file.png] [--adapter name] [--frames n]\n");
+                         "usage: sameframe [--backend vulkan|d3d12|webgpu|metal] [--adapter name] "
+                         "[--image file.png] [--frames n]\n");
             return false;
         }
     }
@@ -100,7 +106,8 @@ bool runWindow(sf::Device& device, int frameLimit) {
         std::fprintf(stderr, "can't open a window: %s\n", SDL_GetError());
         return false;
     }
-    const std::string title = std::string("SameFrame: Vulkan on ") + device.caps().adapterName;
+    const std::string title = std::string("SameFrame: ") + backendName(device.caps().backend) +
+                              " on " + device.caps().adapterName;
     SDL_SetWindowTitle(window, title.c_str());
 
     int width = 0;
@@ -170,6 +177,7 @@ int main(int argc, char** argv) {
 
     bool sawError = false;
     sf::DeviceDesc desc;
+    desc.backend = options.backend;
     desc.adapterName = options.adapter.c_str();
     desc.log = onLog;
     desc.logUser = &sawError;
@@ -177,7 +185,7 @@ int main(int argc, char** argv) {
     sf::createDevice(desc, onDevice, reinterpret_cast<void*>(&device));
     bool ok = device != nullptr;
     if (ok) {
-        std::printf("Vulkan on %s\n", device->caps().adapterName);
+        std::printf("%s on %s\n", backendName(device->caps().backend), device->caps().adapterName);
         ok = headless ? writeImage(*device, options.image) : runWindow(*device, options.frames);
     }
     sf::destroyDevice(device);

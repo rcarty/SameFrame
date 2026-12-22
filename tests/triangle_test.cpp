@@ -3,6 +3,8 @@
 #include <cstdio>
 #include <cstdlib>
 
+#include "backend.h"
+
 namespace sf = sameframe;
 
 namespace {
@@ -39,16 +41,16 @@ bool near(const sf::Image& image, uint32_t x, uint32_t y, int r, int g, int b) {
 }
 
 int main(int argc, char** argv) {
-    if (argc != 2) return 2;
-    int errors = 0;
     sf::DeviceDesc desc;
+    if (argc != 3 || !parseBackend(argv[2], &desc.backend)) return 2;
+    int errors = 0;
     desc.log = onLog;
     desc.logUser = &errors;
     Created created;
     sf::createDevice(desc, onDevice, &created);
     if (created.result == sf::Result::Unsupported) return kSkipped;
     if (!created.device) return 1;
-    std::printf("%s\n", created.device->caps().adapterName);
+    std::printf("%s on %s\n", backendName(desc.backend), created.device->caps().adapterName);
 
     bool ok = true;
     // more frames than are in flight, so slots get reused
