@@ -68,6 +68,10 @@ add_library(sameframe_rhi STATIC
   include/sameframe/rhi.h
   src/pool.h
   src/rhi.cpp
+  src/validation/access_tracker.cpp
+  src/validation/access_tracker.h
+  src/validation/validation_device.cpp
+  src/validation/validation_device.h
   src/vulkan/vulkan_commands.cpp
   src/vulkan/vulkan_convert.cpp
   src/vulkan/vulkan_device.cpp
@@ -203,6 +207,12 @@ foreach(backend IN LISTS SAMEFRAME_BACKENDS)
     set_tests_properties(${test}_${backend} PROPERTIES SKIP_RETURN_CODE 77)
   endforeach()
 endforeach()
+
+add_executable(access_tracker_test tests/access_tracker_test.cpp)
+target_include_directories(access_tracker_test PRIVATE src)
+target_link_libraries(access_tracker_test PRIVATE sameframe_rhi)
+sameframe_options(access_tracker_test)
+add_test(NAME access_tracker COMMAND access_tracker_test)
 
 add_executable(image_compare_test tests/image_compare_test.cpp)
 target_link_libraries(image_compare_test PRIVATE sameframe_image)

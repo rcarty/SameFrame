@@ -1,5 +1,8 @@
 #include "sameframe/rhi.h"
 
+#include <memory>
+
+#include "validation/validation_device.h"
 #include "vulkan/vulkan_backend.h"
 #if defined(SAMEFRAME_D3D12)
 #include "d3d12/d3d12_backend.h"
@@ -22,11 +25,7 @@ constexpr Backend kBackends[] = {
 #endif
 };
 
-}
-
-Span<const Backend> compiledBackends() { return kBackends; }
-
-void createDevice(const DeviceDesc& desc, DeviceFn fn, void* user) {
+void createBackendDevice(const DeviceDesc& desc, DeviceFn fn, void* user) {
     switch (desc.backend) {
         case Backend::Vulkan:
             createVulkanDevice(desc, fn, user);
@@ -48,8 +47,34 @@ void createDevice(const DeviceDesc& desc, DeviceFn fn, void* user) {
     fn(Result::Unsupported, nullptr, user);
 }
 
+struct PendingDevice {
+    DeviceDesc desc;
+    DeviceFn fn;
+    void* user;
+};
+
+void onBackendDevice(Result result, Device* device, void* user) {
+    const std::unique_ptr<PendingDevice> pending(static_cast<PendingDevice*>(user));
+    if (device) device = wrapWithValidation(device, pending->desc);
+    pending->fn(result, device, pending->user);
+}
+
+}
+
+Span<const Backend> compiledBackends() { return kBackends; }
+
+void createDevice(const DeviceDesc& desc, DeviceFn fn, void* user) {
+    if (!desc.rhiValidation) {
+        createBackendDevice(desc, fn, user);
+        return;
+    }
+    // a browser calls back after this returns
+    createBackendDevice(desc, onBackendDevice, new PendingDevice{desc, fn, user});
+}
+
 void destroyDevice(Device* device) {
     if (!device) return;
+    device = unwrapValidation(device);
     switch (device->caps().backend) {
         case Backend::Vulkan:
             destroyVulkanDevice(device);
