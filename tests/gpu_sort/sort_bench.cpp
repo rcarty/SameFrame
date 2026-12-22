@@ -1,4 +1,5 @@
 #include <algorithm>
+#include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -21,7 +22,7 @@ constexpr double kFailed = -1.0;
 struct Options {
     std::string shaders;
     uint32_t runs = 30;
-    uint32_t warmup = 10;
+    uint32_t warmupMs = 1000;
     uint32_t maxKeys = 1u << 24;
 };
 
@@ -69,36 +70,47 @@ std::vector<uint32_t> expectedResult(const std::vector<uint32_t>& input, bool is
     return expected;
 }
 
-// every run starts from the same input, and frames overlap so that the GPU stays busy
-sf::Result recordRuns(sf::Device& device, const SortJob& job, sf::BufferHandle input,
-                      sf::BufferHandle keys, uint64_t bytes, uint32_t runs,
-                      sf::TimestampHeapHandle heap) {
-    for (uint32_t run = 0; run < runs; ++run) {
-        sf::Result result = device.beginFrame();
-        if (result != sf::Result::Ok) return result;
-        sf::CommandList* cmd = device.beginCommands("benchmark");
-        if (cmd) {
-            const sf::BufferBarrier toCopy[] = {
-                {input, sf::Access::CopyWrite, sf::Access::CopyRead},
-                {keys, sf::Access::None, sf::Access::CopyWrite}};
-            cmd->barrier(toCopy, {});
-            cmd->copyBuffer(keys, 0, input, 0, bytes);
-            result = job.record(*cmd, sf::Access::CopyWrite, {heap, run * 2, run * 2 + 1});
-            sf::CommandList* const lists[] = {cmd};
-            const sf::Result submitted = device.submit(lists);
-            if (result == sf::Result::Ok) result = submitted;
-        } else {
-            result = sf::Result::OutOfMemory;
-        }
-        device.endFrame();
-        if (result != sf::Result::Ok) return result;
+// every run starts from the same input
+sf::Result submitRun(sf::Device& device, const SortJob& job, sf::BufferHandle input,
+                     sf::BufferHandle keys, uint64_t bytes, const sf::PassTimestamps& timestamps) {
+    sf::Result result = device.beginFrame();
+    if (result != sf::Result::Ok) return result;
+    sf::CommandList* cmd = device.beginCommands("benchmark");
+    if (cmd) {
+        const sf::BufferBarrier toCopy[] = {{input, sf::Access::CopyWrite, sf::Access::CopyRead},
+                                            {keys, sf::Access::None, sf::Access::CopyWrite}};
+        cmd->barrier(toCopy, {});
+        cmd->copyBuffer(keys, 0, input, 0, bytes);
+        result = job.record(*cmd, sf::Access::CopyWrite, timestamps);
+        sf::CommandList* const lists[] = {cmd};
+        const sf::Result submitted = device.submit(lists);
+        if (result == sf::Result::Ok) result = submitted;
+    } else {
+        result = sf::Result::OutOfMemory;
     }
-    return sf::Result::Ok;
+    device.endFrame();
+    return result;
 }
 
-double medianMilliseconds(const std::vector<uint64_t>& times, uint32_t warmup) {
+// the timed runs follow the warm-up without a gap, so the GPU can't clock down again
+sf::Result submitRuns(sf::Device& device, const SortJob& job, sf::BufferHandle input,
+                      sf::BufferHandle keys, uint64_t bytes, const Options& options,
+                      sf::TimestampHeapHandle heap) {
+    using Clock = std::chrono::steady_clock;
+    const Clock::time_point end = Clock::now() + std::chrono::milliseconds(options.warmupMs);
+    sf::Result result = sf::Result::Ok;
+    do {
+        result = submitRun(device, job, input, keys, bytes, {});
+    } while (result == sf::Result::Ok && Clock::now() < end);
+    for (uint32_t run = 0; run < options.runs && result == sf::Result::Ok; ++run) {
+        result = submitRun(device, job, input, keys, bytes, {heap, run * 2, run * 2 + 1});
+    }
+    return result;
+}
+
+double medianMilliseconds(const std::vector<uint64_t>& times) {
     std::vector<uint64_t> spans;
-    for (size_t i = size_t{warmup} * 2; i + 1 < times.size(); i += 2) {
+    for (size_t i = 0; i + 1 < times.size(); i += 2) {
         spans.push_back(times[i + 1] - times[i]);
     }
     if (spans.empty()) return kFailed;
@@ -113,7 +125,6 @@ double measure(sf::Device& device, const GpuSort& sort, const Algorithm& algorit
     sf::SortPlan plan;
     if (!algorithm.plan(count, &plan)) return kFailed;
 
-    const uint32_t runs = options.warmup + options.runs;
     sf::BufferHandle source;
     SortBuffers buffers;
     SortJob job;
@@ -127,15 +138,15 @@ double measure(sf::Device& device, const GpuSort& sort, const Algorithm& algorit
     if (result == sf::Result::Ok) {
         result = createStorageBuffer(device, "temporary keys", count, &buffers.tempKeys);
     }
-    if (result == sf::Result::Ok) result = device.createTimestampHeap(runs * 2, &heap);
+    if (result == sf::Result::Ok) result = device.createTimestampHeap(options.runs * 2, &heap);
     if (result == sf::Result::Ok) result = job.init(device, sort, plan, buffers);
     if (result == sf::Result::Ok) result = upload(device, source, input);
     if (result == sf::Result::Ok) {
-        result = recordRuns(device, job, source, buffers.keys, input.size() * sizeof(uint32_t),
-                            runs, heap);
+        result = submitRuns(device, job, source, buffers.keys, input.size() * sizeof(uint32_t),
+                            options, heap);
     }
     if (result == sf::Result::Ok) {
-        result = device.readTimestamps(heap, 0, runs * 2, onTimes, &times);
+        result = device.readTimestamps(heap, 0, options.runs * 2, onTimes, &times);
     }
     if (result == sf::Result::Ok) {
         result = download(device, buffers.keys, sf::Access::ComputeWrite, count, &output);
@@ -151,7 +162,7 @@ double measure(sf::Device& device, const GpuSort& sort, const Algorithm& algorit
         std::fprintf(stderr, "%s of %u gave the wrong answer\n", algorithm.name, count);
         return kFailed;
     }
-    return medianMilliseconds(times, options.warmup);
+    return medianMilliseconds(times);
 }
 
 bool parseOptions(int argc, char** argv, Options* out) {
@@ -162,8 +173,8 @@ bool parseOptions(int argc, char** argv, Options* out) {
         if (value == 0) return false;
         if (std::strcmp(argv[i], "--runs") == 0) {
             out->runs = value;
-        } else if (std::strcmp(argv[i], "--warmup") == 0) {
-            out->warmup = value;
+        } else if (std::strcmp(argv[i], "--warmup-ms") == 0) {
+            out->warmupMs = value;
         } else if (std::strcmp(argv[i], "--max-keys") == 0) {
             out->maxKeys = value;
         } else {
@@ -196,7 +207,7 @@ int main(int argc, char** argv) {
     Options options;
     if (!parseOptions(argc, argv, &options)) {
         std::fprintf(stderr,
-                     "usage: gpu_sort_bench <shader folder> [--runs n] [--warmup n] "
+                     "usage: gpu_sort_bench <shader folder> [--runs n] [--warmup-ms n] "
                      "[--max-keys n]\n");
         return 2;
     }
