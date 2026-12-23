@@ -26,6 +26,7 @@ struct Target {
 Target targetFor(Backend backend) {
     switch (backend) {
         case Backend::Vulkan:
+        case Backend::OpenGL:
             return {SLANG_SPIRV, "spirv_1_5"};
         case Backend::D3D12:
             return {SLANG_DXIL, "sm_6_6"};
@@ -416,10 +417,11 @@ bool ShaderCompiler::compile(Backend backend, const char* name, ShaderProgram* o
     desc.defaultMatrixLayoutMode = SLANG_MATRIX_LAYOUT_COLUMN_MAJOR;
     desc.searchPaths = paths;
     desc.searchPathCount = 2;
-    // what the shader language has, though some GPUs don't
-    const char* const notInWgsl = backend == Backend::WebGPU ? "0" : "1";
-    const slang::PreprocessorMacroDesc macros[] = {{"BINDLESS", notInWgsl},
-                                                   {"RAY_QUERY", notInWgsl}};
+    // what the API has, though some GPUs don't
+    const bool isBasic = backend == Backend::WebGPU || backend == Backend::OpenGL;
+    const char* const hasExtras = isBasic ? "0" : "1";
+    const slang::PreprocessorMacroDesc macros[] = {{"BINDLESS", hasExtras},
+                                                   {"RAY_QUERY", hasExtras}};
     desc.preprocessorMacros = macros;
     desc.preprocessorMacroCount = std::size(macros);
 
@@ -476,8 +478,9 @@ bool ShaderCompiler::compile(Backend backend, const char* name, ShaderProgram* o
         if (backend == Backend::WebGPU) makeWriteOnly(&program.entryPoints[i].code);
         program.bindless = program.bindless || usesBindless(linked, static_cast<SlangInt>(i));
     }
-    if (program.bindless && backend == Backend::WebGPU) {
-        return fail(messages, name, "WebGPU has no bindless, so keep handles inside #if BINDLESS");
+    if (program.bindless && isBasic) {
+        return fail(messages, name,
+                    "this backend has no bindless, so keep handles inside #if BINDLESS");
     }
     for (SlangInt32 i = 0; i < module->getDependencyFileCount(); ++i) {
         program.files.emplace_back(module->getDependencyFilePath(i));

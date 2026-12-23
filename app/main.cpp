@@ -482,8 +482,9 @@ bool openPanes(SDL_Window* window, const Panes& panes) {
 }
 
 bool runWindow(App& app, const Panes& panes, const Options& options, sf::ShaderCompiler& compiler) {
-    // Wayland has no child windows, so side by side goes through XWayland
-    if (panes.size() > 1) SDL_SetHint(SDL_HINT_VIDEO_DRIVER, "windows,x11");
+    // Wayland has no child windows, so side by side goes through XWayland, and so does OpenGL
+    if (panes.size() > 1 || panes[0]->backend() == sf::Backend::OpenGL)
+        SDL_SetHint(SDL_HINT_VIDEO_DRIVER, "windows,x11");
     if (SDL_Init(SDL_INIT_VIDEO)) {
         app.window = SDL_CreateWindow(
             windowTitle(panes).c_str(), static_cast<int>(options.width),

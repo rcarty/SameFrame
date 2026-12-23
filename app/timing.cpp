@@ -71,8 +71,8 @@ double axisTop(double value) {
 }
 
 uint32_t backendColor(sf::Backend backend, bool dark) {
-    constexpr uint32_t kLight[] = {0x257de0, 0xf47230, 0x00b894, 0xf2a600};
-    constexpr uint32_t kDark[] = {0x338ced, 0xe76624, 0x00a888, 0xd28e05};
+    constexpr uint32_t kLight[] = {0x257de0, 0xf47230, 0x00b894, 0xf2a600, 0x8a63d2};
+    constexpr uint32_t kDark[] = {0x338ced, 0xe76624, 0x00a888, 0xd28e05, 0x9b78e0};
     return (dark ? kDark : kLight)[static_cast<size_t>(backend)];
 }
 

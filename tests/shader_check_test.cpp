@@ -81,7 +81,7 @@ const std::string kCompute = R"(
 [numthreads(8, 4, 1)]
 void computeMain(uint3 id : SV_DispatchThreadID) { block.output[id.xy] = colorAt(id.xy + 0.5); }
 )";
-// only WebGPU is without bindless
+// WebGPU and OpenGL are without bindless
 const std::string kDifferent = R"(
 [shader("fragment")]
 float4 fragmentMain(float4 position : SV_Position) : SV_Target
@@ -223,7 +223,8 @@ void testDifferent(Checker& checker, const fs::path& folder) {
     const ShaderCheck broken = checker.run("broken.slang", kBroken);
     check(broken.worksAnywhere() && !broken.matches(), "notices one that doesn't compile");
     for (const BackendCheck& backend : broken.backends) {
-        const bool fails = backend.caps.backend == sf::Backend::WebGPU;
+        const bool fails = backend.caps.backend == sf::Backend::WebGPU ||
+                           backend.caps.backend == sf::Backend::OpenGL;
         check(fails == (backend.error.find("missing") != std::string::npos), "says why");
         check(backend.error.find(folder.string()) == std::string::npos, "errors have no paths");
     }

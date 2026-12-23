@@ -12,6 +12,11 @@ string(REPLACE "/EHsc" "" CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS}")
 option(SAMEFRAME_ASAN "Build with AddressSanitizer" OFF)
 option(SAMEFRAME_WEBGPU "Build the WebGPU backend, downloads a prebuilt Dawn" ON)
 
+# macOS stops at 4.1, which has no compute shaders
+if(NOT EMSCRIPTEN AND NOT APPLE)
+  option(SAMEFRAME_OPENGL "Build the OpenGL backend" ON)
+endif()
+
 if(EMSCRIPTEN)
   set(SAMEFRAME_BACKENDS)
 else()
@@ -22,6 +27,9 @@ if(WIN32)
 endif()
 if(SAMEFRAME_WEBGPU)
   list(APPEND SAMEFRAME_BACKENDS webgpu)
+endif()
+if(SAMEFRAME_OPENGL)
+  list(APPEND SAMEFRAME_BACKENDS opengl)
 endif()
 
 include(cmake/third_party.cmake)
@@ -101,6 +109,31 @@ if(SAMEFRAME_WEBGPU)
     src/webgpu/webgpu_surface.cpp)
   target_compile_definitions(sameframe_rhi PRIVATE SAMEFRAME_WEBGPU)
   target_link_libraries(sameframe_rhi PRIVATE dawn::webgpu_dawn)
+endif()
+if(SAMEFRAME_OPENGL)
+  add_library(glad STATIC third_party/glad/src/gl.c)
+  target_include_directories(glad SYSTEM PUBLIC third_party/glad/include)
+  if(WIN32)
+    target_sources(glad PRIVATE third_party/glad/src/wgl.c)
+    target_link_libraries(glad PUBLIC opengl32 gdi32)
+  else()
+    target_sources(glad PRIVATE third_party/glad/src/egl.c)
+    target_compile_definitions(glad PUBLIC GLAD_EGL EGL_NO_X11)
+    target_link_libraries(glad PUBLIC ${CMAKE_DL_LIBS})
+  endif()
+
+  target_sources(sameframe_rhi PRIVATE
+    src/opengl/opengl_commands.cpp
+    src/opengl/opengl_context.h
+    src/opengl/opengl_context_$<IF:$<BOOL:${WIN32}>,wgl,egl>.cpp
+    src/opengl/opengl_convert.cpp
+    src/opengl/opengl_device.cpp
+    src/opengl/opengl_internal.h
+    src/opengl/opengl_resources.cpp
+    src/opengl/opengl_shader.cpp
+    src/opengl/opengl_surface.cpp)
+  target_compile_definitions(sameframe_rhi PRIVATE SAMEFRAME_OPENGL)
+  target_link_libraries(sameframe_rhi PRIVATE glad spirv-cross-c)
 endif()
 sameframe_options(sameframe_rhi)
 

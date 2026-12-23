@@ -12,6 +12,9 @@
 #if defined(SAMEFRAME_WEBGPU)
 #include "webgpu/webgpu_backend.h"
 #endif
+#if defined(SAMEFRAME_OPENGL)
+#include "opengl/opengl_backend.h"
+#endif
 
 namespace sameframe {
 
@@ -26,6 +29,9 @@ constexpr Backend kBackends[] = {
 #endif
 #if defined(SAMEFRAME_WEBGPU)
     Backend::WebGPU,
+#endif
+#if defined(SAMEFRAME_OPENGL)
+    Backend::OpenGL,
 #endif
 };
 
@@ -44,6 +50,11 @@ void createBackendDevice(const DeviceDesc& desc, DeviceFn fn, void* user) {
 #if defined(SAMEFRAME_WEBGPU)
         case Backend::WebGPU:
             createWebgpuDevice(desc, fn, user);
+            return;
+#endif
+#if defined(SAMEFRAME_OPENGL)
+        case Backend::OpenGL:
+            createOpenglDevice(desc, fn, user);
             return;
 #endif
         default:
@@ -95,6 +106,11 @@ void destroyDevice(Device* device) {
 #if defined(SAMEFRAME_WEBGPU)
         case Backend::WebGPU:
             destroyWebgpuDevice(device);
+            break;
+#endif
+#if defined(SAMEFRAME_OPENGL)
+        case Backend::OpenGL:
+            destroyOpenglDevice(device);
             break;
 #endif
         default:

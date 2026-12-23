@@ -42,6 +42,31 @@ if(NOT EMSCRIPTEN)
   FetchContent_MakeAvailable(vulkan_headers volk vma)
 endif()
 
+if(SAMEFRAME_OPENGL)
+  FetchContent_Declare(spirv_cross
+    GIT_REPOSITORY https://github.com/KhronosGroup/SPIRV-Cross.git
+    GIT_TAG vulkan-sdk-1.4.370.0
+    GIT_SHALLOW ON
+    SYSTEM)
+  # lets these replace its own defaults
+  set(CMAKE_POLICY_DEFAULT_CMP0077 NEW)
+  set(SPIRV_CROSS_CLI OFF)
+  set(SPIRV_CROSS_ENABLE_TESTS OFF)
+  set(SPIRV_CROSS_ENABLE_HLSL OFF)
+  set(SPIRV_CROSS_ENABLE_MSL OFF)
+  set(SPIRV_CROSS_ENABLE_CPP OFF)
+  set(SPIRV_CROSS_ENABLE_REFLECT OFF)
+  set(SPIRV_CROSS_ENABLE_UTIL OFF)
+  set(SPIRV_CROSS_SKIP_INSTALL ON)
+  FetchContent_MakeAvailable(spirv_cross)
+  # it throws inside, and its C API catches
+  if(MSVC)
+    foreach(library core glsl c)
+      target_compile_options(spirv-cross-${library} PRIVATE /EHsc)
+    endforeach()
+  endif()
+endif()
+
 if(WIN32)
   # a nuget package is a zip
   FetchContent_Declare(agility_sdk

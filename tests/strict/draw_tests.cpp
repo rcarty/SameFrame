@@ -66,6 +66,33 @@ void sharedEdges(Gpu& gpu, Check& check) {
     }
 }
 
+// a pixel whose middle is right on an edge only counts for the top and left ones
+void topLeftEdges(Gpu& gpu, Check& check) {
+    constexpr uint32_t kSize = 16;
+    constexpr uint32_t kFirst = 3;
+    constexpr uint32_t kLast = 11;
+    const auto place = [](uint32_t pixel) {
+        return (static_cast<float>(pixel) + 0.5f) / kSize * 2 - 1;
+    };
+    const float low = place(kFirst);
+    const float high = place(kLast);
+    Draw draw = fullScreen("countLayers", sf::Format::RGBA8Unorm, 4, kSize);
+    draw.vertex = "fan";
+    draw.blend = sf::BlendMode::Additive;
+    draw.draws = {vertices(6)};
+    draw.input = {3};
+    for (const float value : {low, -low, high, -low, high, -high, low, -high}) {
+        draw.input.push_back(asUint(value));
+    }
+    const Words out = gpu.draw(draw);
+    for (uint32_t i = 0; i < kSize * kSize; ++i) {
+        const uint32_t x = i % kSize;
+        const uint32_t y = i / kSize;
+        const bool inside = x >= kFirst && x < kLast && y >= kFirst && y < kLast;
+        check.exact("layers", i, out[i], inside ? 0x01010101 : 0);
+    }
+}
+
 void vertexIds(Gpu& gpu, Check& check) {
     constexpr uint32_t kFirstVertex = 3;
     constexpr uint32_t kFirstInstance = 2;
@@ -233,9 +260,10 @@ void storedColors(Gpu& gpu, Check& check) {
 }
 
 constexpr StrictTest kTests[] = {
-    {"pixel centres", pixelCentres},  {"shared edges", sharedEdges}, {"vertex numbers", vertexIds},
-    {"derivatives", derivatives},     {"depth steps", depthSteps},   {"blending", blending},
-    {"stored colours", storedColors},
+    {"pixel centres", pixelCentres},  {"shared edges", sharedEdges},
+    {"top left edges", topLeftEdges}, {"vertex numbers", vertexIds},
+    {"derivatives", derivatives},     {"depth steps", depthSteps},
+    {"blending", blending},           {"stored colours", storedColors},
 };
 
 }

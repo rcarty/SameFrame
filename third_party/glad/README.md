@@ -1,0 +1,1 @@
+Loaders for OpenGL 4.6, EGL 1.5 and WGL, made by [glad](https://github.com/Dav1dde/glad) 2.0.8 with the options at the top of each header. They're public domain (CC0), and the Khronos headers and specs they come from are Apache 2.0 or MIT.

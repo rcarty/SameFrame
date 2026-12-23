@@ -73,7 +73,7 @@ enum class Result : uint8_t {
     DeviceLost,
 };
 
-enum class Backend : uint8_t { Vulkan, D3D12, WebGPU, Metal };
+enum class Backend : uint8_t { Vulkan, D3D12, WebGPU, Metal, OpenGL };
 
 enum class LogLevel : uint8_t { Info, Warning, Error };
 using LogFn = void (*)(LogLevel level, const char* message, void* user);

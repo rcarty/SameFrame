@@ -1,8 +1,8 @@
 # rc-sameframe
 
-A graphics testbed that draws the same frame through Vulkan, D3D12, WebGPU and Metal, side by side, so the APIs can be compared. Shaders are written once in Slang.
+A graphics testbed that draws the same frame through Vulkan, D3D12, WebGPU, OpenGL and Metal, side by side, so the APIs can be compared. Shaders are written once in Slang.
 
-It's early days. So far it spins a grid of cubes with Vulkan, WebGPU and, on Windows, D3D12, all at once in one window. Start with [the RHI header](include/sameframe/rhi.h).
+It's early days. So far it spins a grid of cubes with Vulkan, WebGPU, OpenGL and, on Windows, D3D12, all at once in one window. Start with [the RHI header](include/sameframe/rhi.h).
 
 ## Setup
 
@@ -18,7 +18,7 @@ build/debug/sameframe
 
 GitHub runs the same checks on Windows and Linux after each push to `main`, on software GPUs. Set `SAMEFRAME_ADAPTER` to part of a GPU's name to pick which one the tests use.
 
-`build/debug/strict_test tests/strict` runs 43 small checks with known answers on every backend and shows them side by side. They cover maths, atomics, packing, NaN, struct layout, barriers, filtering, blending and depth. Add `--only "sin and cos"` for one check, or `--broken` to put a mistake in every shader and see that each one is caught.
+`build/debug/strict_test tests/strict` runs 44 small checks with known answers on every backend and shows them side by side. They cover maths, atomics, packing, NaN, struct layout, barriers, filtering, blending and depth. Add `--only "sin and cos"` for one check, or `--broken` to put a mistake in every shader and see that each one is caught.
 
 Each backend gets its own pane, and they all draw the same frame with the same camera. Drag with the left mouse button to orbit, drag with the right to pan, and scroll to zoom.
 
@@ -29,7 +29,7 @@ Save a file in `shaders` while it runs and every pane picks it up. If it doesn't
 - `--demo mpm` drops a marble knot made of Gaussian splats onto the floor, which stretch and squash with it. Its material slider goes from jelly (0) to sand, snow and liquid (3). Set `splats` to 0 to draw each particle as a ball instead.
 - `--demo gpu_driven` draws a planet with a ring of a million rocks. Compute shaders pick what's visible and write the draws, so the CPU does the same work however many there are. Set `occlusion` to 0 to draw hidden rocks too, or `freeze` to 1 to keep the current list while you fly around.
 - `--demo ocean` draws a deep sea made of 49,000 waves, added up with FFTs in compute shaders. Sliders set the wind, swell, foam, sun and clouds. The sea loops every 273 seconds, and never loses accuracy however long it runs.
-- `--demo gltf` draws a glTF scene with metal and roughness materials, a sun that casts shadows, and a sky that lights it and shows in reflections. The **scene** menu lists what's in the `scenes` folder, and `cmake --build --preset debug --target sponza` downloads Sponza into it, which has [its own licence](https://github.com/KhronosGroup/glTF-Sample-Assets/tree/main/Models/Sponza). You can also drop a `.glb` or `.gltf` file on the window, or start with `--scene file.glb`. On Vulkan and D3D12, tick `rayShadows` to trace the shadows instead, which softens them with distance. GPUs without ray tracing, and WebGPU, keep using shadow maps.
+- `--demo gltf` draws a glTF scene with metal and roughness materials, a sun that casts shadows, and a sky that lights it and shows in reflections. The **scene** menu lists what's in the `scenes` folder, and `cmake --build --preset debug --target sponza` downloads Sponza into it, which has [its own licence](https://github.com/KhronosGroup/glTF-Sample-Assets/tree/main/Models/Sponza). You can also drop a `.glb` or `.gltf` file on the window, or start with `--scene file.glb`. On Vulkan and D3D12, tick `rayShadows` to trace the shadows instead, which softens them with distance. GPUs without ray tracing, WebGPU and OpenGL keep using shadow maps.
 - `--shader file.slang` runs a shader of your own, see below.
 - `--set size=0.5` starts a slider somewhere else, and can be used more than once.
 - `--camera file.txt` starts from a camera saved with the panel's **Save camera** button.
@@ -89,6 +89,8 @@ This runs the strict tests and every demo on each backend, one at a time, and ta
 Nothing is uploaded, and neither file has your name or folders in it. Use the release preset, so the times are real. If a driver crashes, the report still has everything up to then.
 
 WebGPU runs on a prebuilt copy of Google's Dawn that CMake downloads. Leave it out with `-DSAMEFRAME_WEBGPU=OFF`.
+
+OpenGL needs version 4.6, or 4.5 with a few extensions, on Windows or Linux. It has no ray tracing or bindless textures, and on Linux it needs X11 or XWayland for a window. Leave it out with `-DSAMEFRAME_OPENGL=OFF`.
 
 glTF files can be `.gltf` or `.glb`, with PNG or JPEG textures. Animation, skins, morph targets, vertex colours, a second set of texture coordinates and compressed files aren't supported yet, and the loader says so when it skips something. `tools/make_test_scene.py` writes the test scene.
 

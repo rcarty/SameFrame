@@ -115,7 +115,7 @@ bool parseOption(const std::string& name, const std::string& value, Options* out
 void printUsage() {
     std::fprintf(stderr,
                  "usage: sameframe [options]\n"
-                 "  --backend all|vulkan,d3d12,webgpu,metal\n"
+                 "  --backend all|vulkan,d3d12,webgpu,metal,opengl\n"
                  "  --adapter name\n"
                  "  --demo name             one of:");
     for (const DemoInfo& demo : demoInfos()) std::fprintf(stderr, " %s", demo.name);
