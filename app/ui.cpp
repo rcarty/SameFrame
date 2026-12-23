@@ -65,6 +65,12 @@ bool Ui::init(SDL_Window* window) {
     const float scale = SDL_GetWindowDisplayScale(window) / SDL_GetWindowPixelDensity(window);
     ImGui::GetStyle().ScaleAllSizes(scale);
     ImGui::GetStyle().FontScaleDpi = scale;
+    // left to itself, ImGui can change its mind about the font while the window resizes
+    if (scale > 1.0f) {
+        io.Fonts->AddFontDefaultVector();
+    } else {
+        io.Fonts->AddFontDefaultBitmap();
+    }
     return ImGui_ImplSDL3_InitForOther(window);
 }
 
