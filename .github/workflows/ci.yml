@@ -69,7 +69,8 @@ jobs:
           } >> "$GITHUB_ENV"
 
       - name: Restore downloads
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: downloads
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             build/debug/_deps
@@ -77,13 +78,14 @@ jobs:
           key: deps-${{ matrix.os }}-${{ hashFiles('cmake/*.cmake') }}
 
       - name: Restore compiler cache
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: build/ccache
           key: ccache-${{ matrix.os }}-${{ github.sha }}
           restore-keys: ccache-${{ matrix.os }}-
 
       - name: Configure
+        id: configure
         run: |
           if [ "$RUNNER_OS" = Windows ]; then
             # ccache can't store separate debug files
@@ -92,12 +94,29 @@ jobs:
             cmake --preset debug
           fi
 
+      - name: Save downloads
+        if: steps.downloads.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            build/debug/_deps
+            !build/debug/_deps/*-build
+          key: ${{ steps.downloads.outputs.cache-primary-key }}
+
       - name: Run the pre-push checks
         env:
           BEFORE: ${{ github.event.before }}
         run: |
           git cat-file -e "$BEFORE^{commit}" 2>/dev/null || BEFORE=$(git rev-parse HEAD^)
           echo "$GITHUB_REF $GITHUB_SHA $GITHUB_REF $BEFORE" | sh .githooks/pre-push 2>&1 | tee build/checks.log
+
+      # a failed run still built most files
+      - name: Save compiler cache
+        if: always() && steps.configure.outcome == 'success'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: build/ccache
+          key: ccache-${{ matrix.os }}-${{ github.sha }}
 
       - name: Check that no test was skipped
         run: |
