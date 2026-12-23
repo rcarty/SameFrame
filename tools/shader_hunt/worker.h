@@ -21,6 +21,9 @@ struct WorkerOptions {
 // Every answer starts with @, because drivers print things too.
 int runWorker(const WorkerOptions& options);
 
+// the line that says what's wrong, as Slang prints the code around it too
+std::string firstError(const std::string& messages);
+
 std::string joinBackends(const std::vector<sameframe::Backend>& backends);
 bool splitBackends(const std::string& text, std::vector<sameframe::Backend>* out);
 // in lower case, as the command line has it

@@ -4,6 +4,7 @@
 
 #include "causes.h"
 #include "report.h"
+#include "worker.h"
 
 namespace {
 
@@ -43,6 +44,13 @@ bool splits(const std::string& problem, const std::vector<const char*>& causes) 
     return ok;
 }
 
+bool findsError(const char* messages, const char* error) {
+    const std::string got = hunt::firstError(messages);
+    const bool ok = got == error;
+    if (!ok) std::fprintf(stderr, "FAILED: found %s\nnot %s\n", got.c_str(), error);
+    return ok;
+}
+
 }
 
 int main() {
@@ -78,5 +86,21 @@ int main() {
          ok;
     ok = splits("opengl failed in pipeline: one; two", {"Not known: opengl failed in pipeline"}) &&
          ok;
+    ok = splits(
+             "d3d12 failed in compile: dxc #.#: hlsl.hlsl(#): error :  Assignment of undefined "
+             "values to UAV.",
+             {"DXC: it rejects"}) &&
+         ok;
+    ok = findsError(
+             "DXC compile failed with error: E_FAIL.\n - While compiling\nhlsl:4:9: error: bad",
+             "DXC compile failed with error: E_FAIL. hlsl:4:9: error: bad") &&
+         ok;
+    ok = findsError("DXC compile failed with error: E_FAIL.\n - While compiling",
+                    "DXC compile failed with error: E_FAIL.") &&
+         ok;
+    ok = findsError("spirv-val produced an error:\nbad block", "invalid SPIR-V: bad block") && ok;
+    ok =
+        findsError("a warning\nfile.slang(3): error 1: bad\nmore", "file.slang(3): error 1: bad") &&
+        ok;
     return ok ? 0 : 1;
 }

@@ -44,22 +44,6 @@ bool contains(const std::string& text, const char* part) {
     return text.find(part) != std::string::npos;
 }
 
-// the line that says what's wrong, as Slang prints the code around it too
-std::string firstError(const std::string& messages) {
-    std::istringstream lines(messages);
-    std::string first;
-    for (std::string line; std::getline(lines, line);) {
-        if (first.empty()) first = line;
-        // Vulkan's checks put the reason on the next line
-        if (contains(line, "spirv-val produced an error")) {
-            std::getline(lines, line);
-            return "invalid SPIR-V: " + line;
-        }
-        if (line.find("error") != std::string::npos) return line;
-    }
-    return first;
-}
-
 class Worker {
 public:
     explicit Worker(const WorkerOptions& options) : options_(options), compiler_(".") {}
@@ -177,6 +161,28 @@ std::string shortName(sf::Backend backend) {
     std::string name = backendName(backend);
     for (char& c : name) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
     return name;
+}
+
+std::string firstError(const std::string& messages) {
+    std::istringstream lines(messages);
+    std::string first;
+    std::string failed;
+    for (std::string line; std::getline(lines, line);) {
+        if (first.empty()) first = line;
+        // Vulkan's checks put the reason on the next line
+        if (contains(line, "spirv-val produced an error")) {
+            std::getline(lines, line);
+            return "invalid SPIR-V: " + line;
+        }
+        // and Dawn puts DXC's further down
+        if (contains(line, "DXC compile failed")) {
+            failed = line;
+        } else if (contains(line, failed.empty() ? "error" : "error:")) {
+            if (!failed.empty()) failed += " ";
+            return failed + line;
+        }
+    }
+    return failed.empty() ? first : failed;
 }
 
 std::string joinBackends(const std::vector<sf::Backend>& backends) {
