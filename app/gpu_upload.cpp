@@ -73,12 +73,12 @@ void GpuUpload::barrier(sf::TextureHandle texture, sf::Access before, sf::Access
 }
 
 sf::Result GpuUpload::texture(sf::TextureHandle target, const uint8_t* pixels, uint32_t width,
-                              uint32_t height, uint32_t mipCount) {
+                              uint32_t height, uint32_t mipCount, uint32_t texelBytes) {
     sf::Result result = start();
     if (result != sf::Result::Ok) return result;
     barrier(target, sf::Access::None, sf::Access::CopyWrite);
     for (uint32_t mip = 0; mip < mipCount; ++mip) {
-        const uint32_t rowBytes = width * 4;
+        const uint32_t rowBytes = width * texelBytes;
         const uint32_t pitch = (rowBytes + sf::kTextureRowAlignment - 1) /
                                sf::kTextureRowAlignment * sf::kTextureRowAlignment;
         const uint32_t rowsPerChunk =

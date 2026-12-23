@@ -4,6 +4,7 @@
 #include <stb/stb_image.h>
 
 #include <algorithm>
+#include <atomic>
 #include <cfloat>
 #include <climits>
 #include <cmath>
@@ -11,6 +12,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <memory>
+#include <thread>
 #include <utility>
 
 #include "files.h"
@@ -167,10 +169,12 @@ private:
     }
 
     bool checkExtensions();
-    bool readImageFile(const cgltf_image& image, std::vector<uint8_t>* out);
-    bool addImage(const cgltf_image& image, bool srgb, int* out);
-    bool addTexture(const cgltf_texture_view& view, bool srgb, SceneTexture* out);
-    bool addMaterial(const cgltf_material& material);
+    bool readImageFile(const cgltf_image& image, std::vector<uint8_t>* out) const;
+    int addImage(const cgltf_image& image, bool srgb);
+    const char* decodeImage(const cgltf_image& image, SceneImage* out) const;
+    bool decodeImages();
+    void addTexture(const cgltf_texture_view& view, bool srgb, SceneTexture* out);
+    void addMaterial(const cgltf_material& material);
     bool addPrimitive(const cgltf_primitive& primitive);
     bool addMeshes();
     void addNode(const cgltf_node& node);
@@ -183,6 +187,7 @@ private:
     std::string* messages_;
     GltfPointer data_;
     std::vector<int> imageIndices_;  // a linear and an sRGB copy for each image in the file
+    std::vector<const cgltf_image*> imageSources_;
     std::vector<std::pair<uint32_t, uint32_t>> meshRanges_;
 };
 
@@ -206,9 +211,9 @@ bool Loader::load() {
     }
     out_->materials.resize(1);
     for (size_t i = 0; i < data->materials_count; ++i) {
-        if (!addMaterial(data->materials[i])) return false;
+        addMaterial(data->materials[i]);
     }
-    if (!addMeshes()) return false;
+    if (!decodeImages() || !addMeshes()) return false;
 
     const cgltf_scene* scene = data->scene ? data->scene : data->scenes;
     if (scene) {
@@ -234,7 +239,7 @@ bool Loader::checkExtensions() {
     return true;
 }
 
-bool Loader::readImageFile(const cgltf_image& image, std::vector<uint8_t>* out) {
+bool Loader::readImageFile(const cgltf_image& image, std::vector<uint8_t>* out) const {
     if (image.buffer_view) {
         const uint8_t* bytes = cgltf_buffer_view_data(image.buffer_view);
         if (!bytes) return false;
@@ -266,39 +271,63 @@ bool Loader::readImageFile(const cgltf_image& image, std::vector<uint8_t>* out) 
     return readFile(slash == std::string::npos ? name : path_.substr(0, slash + 1) + name, out);
 }
 
-bool Loader::addImage(const cgltf_image& image, bool srgb, int* out) {
+int Loader::addImage(const cgltf_image& image, bool srgb) {
     const size_t source = cgltf_image_index(data_.get(), &image);
     int& index = imageIndices_[source * 2 + (srgb ? 1 : 0)];
     if (index < 0) {
-        const std::string name = "image " + std::to_string(source);
-        std::vector<uint8_t> file;
-        if (!readImageFile(image, &file) || file.size() > INT_MAX) {
-            return fail(name + " can't be read");
-        }
-        int width = 0;
-        int height = 0;
-        stbi_uc* pixels = stbi_load_from_memory(file.data(), static_cast<int>(file.size()), &width,
-                                                &height, nullptr, 4);
-        if (!pixels) return fail(name + " isn't a PNG or JPEG that can be read");
-        SceneImage loaded;
-        loaded.width = static_cast<uint32_t>(width);
-        loaded.height = static_cast<uint32_t>(height);
-        loaded.srgb = srgb;
-        loaded.pixels.assign(pixels, pixels + size_t{loaded.width} * loaded.height * 4);
-        stbi_image_free(pixels);
-        addMips(&loaded);
         index = static_cast<int>(out_->images.size());
-        out_->images.push_back(std::move(loaded));
+        out_->images.emplace_back().srgb = srgb;
+        imageSources_.push_back(&image);
     }
-    *out = index;
+    return index;
+}
+
+// returns what went wrong, or null
+const char* Loader::decodeImage(const cgltf_image& image, SceneImage* out) const {
+    std::vector<uint8_t> file;
+    if (!readImageFile(image, &file) || file.size() > INT_MAX) return " can't be read";
+    int width = 0;
+    int height = 0;
+    stbi_uc* pixels = stbi_load_from_memory(file.data(), static_cast<int>(file.size()), &width,
+                                            &height, nullptr, 4);
+    if (!pixels) return " isn't a PNG or JPEG that can be read";
+    out->width = static_cast<uint32_t>(width);
+    out->height = static_cast<uint32_t>(height);
+    out->pixels.assign(pixels, pixels + size_t{out->width} * out->height * 4);
+    stbi_image_free(pixels);
+    addMips(out);
+    return nullptr;
+}
+
+bool Loader::decodeImages() {
+    const size_t count = imageSources_.size();
+    std::vector<const char*> problems(count, nullptr);
+    std::atomic<size_t> next{0};
+    const auto work = [&] {
+        for (size_t i = next++; i < count; i = next++) {
+            problems[i] = decodeImage(*imageSources_[i], &out_->images[i]);
+        }
+    };
+    std::vector<std::thread> threads;
+#if !defined(__EMSCRIPTEN__)
+    const size_t wanted = std::min<size_t>(std::thread::hardware_concurrency(), count);
+    for (size_t i = 1; i < wanted; ++i) threads.emplace_back(work);
+#endif
+    work();
+    for (std::thread& thread : threads) thread.join();
+    for (size_t i = 0; i < count; ++i) {
+        if (!problems[i]) continue;
+        const size_t source = cgltf_image_index(data_.get(), imageSources_[i]);
+        return fail("image " + std::to_string(source) + problems[i]);
+    }
     return true;
 }
 
-bool Loader::addTexture(const cgltf_texture_view& view, bool srgb, SceneTexture* out) {
-    if (!view.texture) return true;
+void Loader::addTexture(const cgltf_texture_view& view, bool srgb, SceneTexture* out) {
+    if (!view.texture) return;
     if (!view.texture->image) {
         note("a texture has no PNG or JPEG, so it's drawn white");
-        return true;
+        return;
     }
     if (view.texcoord != 0) note("only the first set of texture coordinates is used");
     if (view.has_transform) note("texture transforms aren't supported");
@@ -306,10 +335,10 @@ bool Loader::addTexture(const cgltf_texture_view& view, bool srgb, SceneTexture*
         out->sampler =
             static_cast<int>(cgltf_sampler_index(data_.get(), view.texture->sampler)) + 1;
     }
-    return addImage(*view.texture->image, srgb, &out->image);
+    out->image = addImage(*view.texture->image, srgb);
 }
 
-bool Loader::addMaterial(const cgltf_material& material) {
+void Loader::addMaterial(const cgltf_material& material) {
     SceneMaterial result;
     if (material.has_pbr_metallic_roughness) {
         const cgltf_pbr_metallic_roughness& pbr = material.pbr_metallic_roughness;
@@ -317,18 +346,14 @@ bool Loader::addMaterial(const cgltf_material& material) {
                   result.baseColor);
         result.metallic = pbr.metallic_factor;
         result.roughness = pbr.roughness_factor;
-        if (!addTexture(pbr.base_color_texture, true, &result.baseColorTexture) ||
-            !addTexture(pbr.metallic_roughness_texture, false, &result.metallicRoughnessTexture)) {
-            return false;
-        }
+        addTexture(pbr.base_color_texture, true, &result.baseColorTexture);
+        addTexture(pbr.metallic_roughness_texture, false, &result.metallicRoughnessTexture);
     } else if (material.has_pbr_specular_glossiness) {
         note("specular-glossiness materials aren't supported");
     }
-    if (!addTexture(material.normal_texture, false, &result.normalTexture) ||
-        !addTexture(material.occlusion_texture, false, &result.occlusionTexture) ||
-        !addTexture(material.emissive_texture, true, &result.emissiveTexture)) {
-        return false;
-    }
+    addTexture(material.normal_texture, false, &result.normalTexture);
+    addTexture(material.occlusion_texture, false, &result.occlusionTexture);
+    addTexture(material.emissive_texture, true, &result.emissiveTexture);
     if (result.normalTexture.image >= 0) result.normalScale = material.normal_texture.scale;
     if (result.occlusionTexture.image >= 0) {
         result.occlusionStrength = material.occlusion_texture.scale;
@@ -341,7 +366,6 @@ bool Loader::addMaterial(const cgltf_material& material) {
     if (material.alpha_mode == cgltf_alpha_mode_blend) result.alphaMode = AlphaMode::Blend;
     result.doubleSided = material.double_sided != 0;
     out_->materials.push_back(result);
-    return true;
 }
 
 bool Loader::readFloats(const cgltf_accessor& accessor, size_t components,

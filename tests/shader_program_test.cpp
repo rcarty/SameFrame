@@ -5,6 +5,36 @@
 
 namespace sf = sameframe;
 
+namespace {
+
+// shadow maps need their own kind of sampler and texture
+bool testShadowTypes(sf::ShaderCompiler& compiler) {
+    for (const sf::Backend backend : {sf::Backend::Vulkan, sf::Backend::WebGPU}) {
+        sf::ShaderProgram program;
+        std::string messages;
+        if (!compiler.compile(backend, "gltf", &program, &messages)) {
+            std::fprintf(stderr, "%s", messages.c_str());
+            return false;
+        }
+        int samplers = 0;
+        int depths = 0;
+        for (const sf::ShaderGroup& group : program.groups) {
+            for (const sf::BindGroupLayoutEntry& entry : group.entries) {
+                samplers += entry.type == sf::BindingType::ComparisonSampler ? 1 : 0;
+                depths += entry.sampleType == sf::SampleType::Depth ? 1 : 0;
+            }
+        }
+        if (samplers != 1 || depths != 1) {
+            std::fprintf(stderr, "%d comparison samplers and %d depth textures, not 1 of each\n",
+                         samplers, depths);
+            return false;
+        }
+    }
+    return true;
+}
+
+}
+
 int main(int argc, char** argv) {
     if (argc != 2) return 2;
     sf::ShaderCompiler compiler(argv[1]);
@@ -35,5 +65,5 @@ int main(int argc, char** argv) {
             return 1;
         }
     }
-    return 0;
+    return testShadowTypes(compiler) ? 0 : 1;
 }

@@ -12,6 +12,7 @@
 #include "files.h"
 #include "gltf_scene.h"
 #include "image/compare.h"
+#include "shadow_cascades.h"
 #include "test_adapter.h"
 
 namespace sf = sameframe;
@@ -89,15 +90,58 @@ void onDevice(sf::Result result, sf::Device* device, void* user) {
     *static_cast<Created*>(user) = {result, device};
 }
 
-// the background shows in the corner, and most of the middle row is covered
-bool looksRight(const sf::Image& image) {
-    const auto isBackground = [&](uint32_t x, uint32_t y) {
+// two spots on one grey square of the floor, and a cube shades the first
+bool hasShadow(const sf::Image& image) {
+    const auto brightness = [&](uint32_t x, uint32_t y) {
         const uint8_t* pixel = image.rgba.data() + (size_t{y} * kWidth + x) * 4;
-        return pixel[0] == 13 && pixel[1] == 13 && pixel[2] == 20;
+        return pixel[0] + pixel[1] + pixel[2];
     };
-    uint32_t covered = 0;
-    for (uint32_t x = 0; x < kWidth; ++x) covered += isBackground(x, kHeight * 5 / 8) ? 0 : 1;
-    return isBackground(0, 0) && covered > kWidth / 3;
+    return brightness(311, 246) * 4 < brightness(307, 253) * 3;
+}
+
+bool testCascades() {
+    const SceneSphere scene{sf::vec3(3.0f, 2.0f, -1.0f), 20.0f};
+    const sf::Vec3 light = sf::normalize(sf::vec3(0.4f, 0.8f, 0.3f));
+    sf::Camera camera;
+    camera.position = sf::vec3(-6.0f, 3.0f, 8.0f);
+    constexpr float kAspect = 16.0f / 9.0f;
+    const auto cascades = fitCascades(camera, kAspect, light, scene);
+    bool ok = check(cascades[0].texel < cascades[1].texel && cascades[1].texel < cascades[2].texel,
+                    "near shadows are sharpest");
+
+    const auto project = [](const Cascade& cascade, sf::Vec3 point) {
+        return HMM_MulM4V4(cascade.clipFromWorld, sf::vec4(point, 1.0f));
+    };
+    const float up = std::tan(camera.fovY * 0.5f);
+    for (int i = 0; i < 21 * 21 * 40; ++i) {
+        const float x = static_cast<float>(i % 21) / 10.0f - 1.0f;
+        const int row = i / 21 % 21;
+        const int depth = i / 441 + 1;
+        const float y = static_cast<float>(row) / 10.0f - 1.0f;
+        const sf::Vec3 ray =
+            camera.forward() + camera.right() * (x * up * kAspect) + camera.up() * (y * up);
+        const sf::Vec3 point = camera.position + ray * static_cast<float>(depth);
+        if (sf::length(point - scene.center) > scene.radius) continue;
+        const sf::Vec4 clip = project(cascades[2], point);
+        if (!check(std::abs(clip.X) < 1.0f && std::abs(clip.Y) < 1.0f && clip.Z > -0.001f &&
+                       clip.Z < 1.001f,
+                   "the last cascade covers all that's visible")) {
+            return false;
+        }
+    }
+    const float behind = project(cascades[0], scene.center).Z;
+    ok = check(project(cascades[0], scene.center + light).Z > behind, "nearer the light is more") &&
+         ok;
+
+    camera.position = camera.position + sf::vec3(0.013f, 0.007f, -0.011f);
+    const auto moved = fitCascades(camera, kAspect, light, scene);
+    for (size_t i = 0; i < kCascades; ++i) {
+        const float step =
+            (project(moved[i], scene.center).X - project(cascades[i], scene.center).X) *
+            static_cast<float>(kShadowSize) * 0.5f;
+        ok = check(std::abs(step - std::round(step)) < 0.05f, "moves by whole texels") && ok;
+    }
+    return ok;
 }
 
 bool testDrawing(const std::string& shaders, const std::string& path) {
@@ -128,7 +172,7 @@ bool testDrawing(const std::string& shaders, const std::string& path) {
             renderDemoImage(*created.device, *demo, compiler, frame, kWidth, kHeight, &image);
         sf::destroyDevice(created.device);
         const char* name = backendName(backend);
-        if (!check(result == sf::Result::Ok && errors == 0 && looksRight(image), name)) {
+        if (!check(result == sf::Result::Ok && errors == 0 && hasShadow(image), name)) {
             ok = false;
             continue;
         }
@@ -150,6 +194,7 @@ int main(int argc, char** argv) {
     if (argc != 3) return 2;
     bool ok = testLoader(argv[2]);
     ok = testBrokenFiles(argv[2]) && ok;
+    ok = testCascades() && ok;
     ok = testDrawing(argv[1], argv[2]) && ok;
     return ok ? 0 : 1;
 }

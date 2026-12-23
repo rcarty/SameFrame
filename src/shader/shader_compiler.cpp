@@ -152,7 +152,8 @@ bool readResource(slang::VariableLayoutReflection* field, BindGroupLayoutEntry* 
         return true;
     }
     if (type->getKind() == Kind::SamplerState) {
-        out->type = BindingType::Sampler;
+        const bool compares = std::strcmp(type->getName(), "SamplerComparisonState") == 0;
+        out->type = compares ? BindingType::ComparisonSampler : BindingType::Sampler;
         return true;
     }
     if (type->getKind() != Kind::Resource) return false;

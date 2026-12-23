@@ -1,19 +1,32 @@
+import gltf_common;
 import ui;
 
 struct Params
 {
-    [Range(-180, 180, 35)] float lightTurn;
-    [Range(0, 90, 50)] float lightHeight;
-    [Range(0, 10, 3)] float lightStrength;
-    [Color(1, 0.96, 0.9)] float3 lightColor;
-    [Range(0, 2, 0.6)] float ambient;
+    [Range(-180, 180, 160)] float lightTurn;
+    [Range(0, 90, 75)] float lightHeight;
+    [Range(0, 20, 4)] float lightStrength;
+    [Color(1, 0.93, 0.82)] float3 lightColor;
+    [Range(0, 2, 1)] float skyLight;
     [Range(0, 4, 1)] float exposure;
 };
 
+static const uint kCascades = 3;
+
+// matches ViewConstants in gltf_demo.cpp
 struct View
 {
     float4x4 clipFromWorld;
+    float4x4 shadowFromWorld[kCascades];
     float4 cameraPosition;
+    float4 lightDirection;
+    float4 shadowTexels;  // the size of one in each cascade, then one over the map's width
+    float4 rayRight;
+    float4 rayUp;
+    float4 rayForward;
+    float4 irradiance[9];
+    float2 skyTurn;  // sine and cosine
+    float skyMaxMip;
     uint encodeSrgb;
 };
 
@@ -21,21 +34,13 @@ struct SceneData
 {
     ConstantBuffer<Params> params;
     ConstantBuffer<View> view;
+    DepthTexture2DArray shadows;
+    SamplerComparisonState shadowSampler;
+    TextureCube sky;
+    Texture2D skyPicture;
+    SamplerState skySampler;
 };
 ParameterBlock<SceneData> scene;
-
-// matches MaterialConstants in gltf_demo.cpp
-struct MaterialConstants
-{
-    float4 baseColor;
-    float4 emissive;
-    float metallic;
-    float roughness;
-    float normalScale;
-    float occlusionStrength;
-    float alphaCutoff;
-    uint isBlended;
-};
 
 struct Material
 {
@@ -53,15 +58,7 @@ struct Material
 };
 ParameterBlock<Material> material;
 
-struct Push
-{
-    // rows, as browsers don't allow an array here
-    float4 worldX;
-    float4 worldY;
-    float4 worldZ;
-};
-
-[[vk::push_constant]] ConstantBuffer<Push> push;
+[[vk::push_constant]] ConstantBuffer<WorldRows> push;
 
 struct VertexInput
 {
@@ -84,9 +81,9 @@ struct VertexOutput
 VertexOutput vertexMain(VertexInput input)
 {
     float4 local = float4(input.position, 1);
-    float3 x = push.worldX.xyz;
-    float3 y = push.worldY.xyz;
-    float3 z = push.worldZ.xyz;
+    float3 x = push.x.xyz;
+    float3 y = push.y.xyz;
+    float3 z = push.z.xyz;
     // the inverse transpose without its scale, so uneven scales keep normals right
     float3 cofactorX = cross(y, z);
     float3 cofactorY = cross(z, x);
@@ -94,7 +91,7 @@ VertexOutput vertexMain(VertexInput input)
     float mirror = dot(x, cofactorX) < 0 ? -1.0 : 1.0;
 
     VertexOutput output;
-    output.world = float3(dot(push.worldX, local), dot(push.worldY, local), dot(push.worldZ, local));
+    output.world = float3(dot(push.x, local), dot(push.y, local), dot(push.z, local));
     output.position = mul(scene.view.clipFromWorld, float4(output.world, 1));
     output.normal = mirror * float3(dot(cofactorX, input.normal), dot(cofactorY, input.normal),
                                     dot(cofactorZ, input.normal));
@@ -146,9 +143,61 @@ float3 directLight(float3 n, float3 v, float3 l, float3 diffuse, float3 f0, floa
     return ((1 - f) * diffuse / kPi + f * distribution * shadowing) * nl;
 }
 
-float3 skyColor(float3 direction)
+// turns the sky so that its sun is on the same side as the light
+float3 toSky(float3 direction)
 {
-    return lerp(float3(0.25, 0.22, 0.2), float3(0.6, 0.75, 1), direction.y * 0.5 + 0.5);
+    float2 turn = scene.view.skyTurn;
+    return float3(direction.x * turn.y - direction.z * turn.x, direction.y,
+                  direction.z * turn.y + direction.x * turn.x);
+}
+
+// light from the whole sky, as spherical harmonics
+float3 skyIrradiance(float3 normal)
+{
+    float3 n = toSky(normal);
+    View view = scene.view;
+    float3 light = view.irradiance[0].rgb + view.irradiance[1].rgb * n.y + view.irradiance[2].rgb * n.z +
+                   view.irradiance[3].rgb * n.x + view.irradiance[4].rgb * n.x * n.y +
+                   view.irradiance[5].rgb * n.y * n.z + view.irradiance[6].rgb * (3 * n.z * n.z - 1) +
+                   view.irradiance[7].rgb * n.x * n.z + view.irradiance[8].rgb * (n.x * n.x - n.y * n.y);
+    return max(light, 0);
+}
+
+float shadowAt(uint index, float3 position)
+{
+    float2 uv = float2(position.x, -position.y) * 0.5 + 0.5;
+    float texel = scene.view.shadowTexels.w;
+    float lit = 0;
+    for (int y = -1; y <= 1; ++y)
+    {
+        for (int x = -1; x <= 1; ++x)
+        {
+            float3 place = float3(uv + float2(x, y) * texel, index);
+            lit += scene.shadows.SampleCmpLevelZero(scene.shadowSampler, place, position.z);
+        }
+    }
+    return lit / 9;
+}
+
+// 1 in the light, 0 in the shade
+float sunlight(float3 world, float3 normal)
+{
+    float3 l = scene.view.lightDirection.xyz;
+    float slope = 1 - saturate(dot(normal, l));
+    float lit = 0;
+    float left = 1;
+    for (uint i = 0; i < kCascades; ++i)
+    {
+        // step off the surface, so it doesn't shade itself
+        float3 start = world + (normal * (1 + 2 * slope) + l) * scene.view.shadowTexels[i];
+        float3 position = mul(scene.view.shadowFromWorld[i], float4(start, 1)).xyz;
+        float edge = max(abs(position.x), abs(position.y));
+        float weight = left * saturate((0.98 - edge) * 10);
+        if (weight > 0) lit += weight * shadowAt(i, position);
+        left -= weight;
+        if (left <= 0) break;
+    }
+    return lit + left;
 }
 
 // Karis's fit for environment reflections, https://www.unrealengine.com/blog/physically-based-shading-on-mobile
@@ -177,6 +226,12 @@ float3 toSrgb(float3 color)
     color = saturate(color);
     float3 high = 1.055 * pow(max(color, 1e-6), 1 / 2.4) - 0.055;
     return select(color <= 0.0031308, color * 12.92, high);
+}
+
+float3 toScreen(float3 color)
+{
+    color = toneMap(color * scene.params.exposure);
+    return scene.view.encodeSrgb != 0 ? toSrgb(color) : color;
 }
 
 [shader("fragment")]
@@ -216,16 +271,44 @@ float4 fragmentMain(VertexOutput input, bool front : SV_IsFrontFace) : SV_Target
     float3 f0 = lerp(0.04, baseColor.rgb, metallic);
 
     float3 v = safeNormalize(scene.view.cameraPosition.xyz - input.world);
-    float turn = radians(params.lightTurn);
-    float height = radians(params.lightHeight);
-    float3 l = float3(sin(turn) * cos(height), sin(height), cos(turn) * cos(height));
-    float3 color = directLight(n, v, l, diffuse, f0, roughness) * params.lightColor * params.lightStrength;
+    float3 l = scene.view.lightDirection.xyz;
+    float3 facing = front ? normal : -normal;
+    float3 color = 0;
+    if (dot(facing, l) > 0)
+    {
+        color = directLight(n, v, l, diffuse, f0, roughness) * params.lightColor * params.lightStrength;
+        color *= sunlight(input.world, facing);
+    }
 
-    // a plain sky stands in for an environment map
     float3 reflected = environmentReflection(f0, roughness, saturate(dot(n, v)));
-    float3 sky = diffuse * skyColor(n) + reflected * skyColor(reflect(-v, n));
-    color += sky * params.ambient * lerp(1, occlusion, constants.occlusionStrength);
-    color = toneMap((color + emissive) * params.exposure);
-    if (scene.view.encodeSrgb != 0) color = toSrgb(color);
-    return float4(color, constants.isBlended != 0 ? baseColor.a : 1.0);
+    float3 mirrored = scene.sky.SampleLevel(scene.skySampler, toSky(reflect(-v, n)), roughness * scene.view.skyMaxMip).rgb;
+    float3 sky = diffuse * skyIrradiance(n) + reflected * mirrored;
+    color += sky * params.skyLight * lerp(1, occlusion, constants.occlusionStrength);
+    return float4(toScreen(color + emissive), constants.isBlended != 0 ? baseColor.a : 1.0);
+}
+
+struct SkyOutput
+{
+    float4 position : SV_Position;
+    float3 ray : RAY;
+};
+
+// one triangle that covers the screen, as far away as it can be
+[shader("vertex")]
+SkyOutput skyVertex(uint id : SV_VertexID)
+{
+    float2 corner = float2(id == 1 ? 3.0 : -1.0, id == 2 ? 3.0 : -1.0);
+    SkyOutput output;
+    output.position = float4(corner, 0, 1);
+    output.ray = scene.view.rayForward.xyz + corner.x * scene.view.rayRight.xyz + corner.y * scene.view.rayUp.xyz;
+    return output;
+}
+
+[shader("fragment")]
+float4 skyFragment(SkyOutput input) : SV_Target
+{
+    float3 direction = toSky(normalize(input.ray));
+    float2 uv = float2(atan2(direction.x, -direction.z) / (2 * kPi) + 0.5, acos(clamp(direction.y, -1, 1)) / kPi);
+    float3 color = scene.skyPicture.SampleLevel(scene.skySampler, uv, 0).rgb;
+    return float4(toScreen(color * scene.params.skyLight), 1);
 }

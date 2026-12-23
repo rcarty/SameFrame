@@ -6,11 +6,13 @@
 #include <vector>
 
 #include "demo.h"
+#include "environment.h"
 #include "gltf_scene.h"
 #include "program_layout.h"
 #include "sameframe/rhi.h"
+#include "shadow_cascades.h"
 
-// draws a glTF file with metal and roughness materials and one directional light
+// draws a glTF file with metal and roughness materials, one light with shadows, and a sky
 class GltfDemo : public Demo {
 public:
     // an empty path loads the scene that comes with the app
@@ -35,31 +37,48 @@ private:
         sameframe::TextureHandle texture;
         sameframe::TextureViewHandle view;
     };
+    // one shader file, with a bind group for each material
     struct Pipelines {
         ProgramLayout layout;
-        sameframe::BindGroupHandle scene;
+        sameframe::BindGroupHandle shared;
         std::vector<sameframe::BindGroupHandle> materials;
         std::array<sameframe::PipelineHandle, kVariants> variants;
+    };
+    struct Programs {
+        Pipelines main;
+        Pipelines shadow;
+        sameframe::PipelineHandle sky;
         bool encodeSrgb = false;
+        uint32_t lightTurnOffset = 0;  // in the params
+        uint32_t lightHeightOffset = 0;
     };
     struct Draw {
         SceneMesh mesh;
         size_t variant = 0;
+        size_t shadowVariant = 0;
         float rows[12] = {};
         sameframe::Vec3 center;
     };
 
     void prepareDraws();
+    bool startInside(sameframe::OrbitController& orbit, sameframe::Camera& camera) const;
     sameframe::Result createTexture(sameframe::Device& device, const char* name, uint32_t width,
                                     uint32_t height, uint32_t mipCount, bool srgb, Texture* out);
+    sameframe::Result createShadowMap(sameframe::Device& device);
     sameframe::Result uploadMeshes(sameframe::Device& device);
     sameframe::Result uploadMaterials(sameframe::Device& device);
-    sameframe::Result create(sameframe::Device& device, const sameframe::ShaderProgram& program,
-                             sameframe::Format format, Pipelines* out) const;
-    sameframe::Result createMaterialGroups(sameframe::Device& device, Pipelines* out) const;
-    static void destroy(sameframe::Device& device, Pipelines& pipelines);
+    sameframe::Result createMain(sameframe::Device& device, const sameframe::ShaderProgram& program,
+                                 sameframe::Format format, Programs* out) const;
+    sameframe::Result createShadow(sameframe::Device& device,
+                                   const sameframe::ShaderProgram& program, Pipelines* out) const;
+    sameframe::Result createMaterialGroups(sameframe::Device& device, bool forShadow,
+                                           Pipelines* out) const;
+    static void destroy(sameframe::Device& device, Programs& programs);
     void destroyDepth(sameframe::Device& device);
-    void recordDraws(sameframe::CommandList& cmd, const DemoFrame& frame, const DemoTarget& target);
+    void recordShadows(sameframe::CommandList& cmd, const std::array<Cascade, kCascades>& cascades,
+                       GpuTimer& timer);
+    void recordDraws(sameframe::CommandList& cmd, const Pipelines& pipelines, bool forShadow,
+                     size_t first, size_t last, sameframe::Span<const uint32_t> offsets) const;
 
     std::shared_ptr<const Scene> scene_;  // null if it didn't load
     std::vector<Draw> draws_;             // opaque ones first
@@ -69,6 +88,11 @@ private:
     sameframe::BufferHandle materials_;
     std::vector<Texture> textures_;  // the last is plain white
     std::vector<sameframe::SamplerHandle> samplers_;
-    Pipelines pipelines_;
+    Programs programs_;
+    Environment environment_;
+    Texture shadows_;
+    std::array<sameframe::TextureViewHandle, kCascades> shadowLayers_;
+    sameframe::SamplerHandle shadowSampler_;
+    SceneSphere sphere_;
     Texture depth_;
 };

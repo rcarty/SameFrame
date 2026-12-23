@@ -163,6 +163,8 @@ add_library(sameframe_demos STATIC
   app/cube.h
   app/demo.cpp
   app/demo.h
+  app/environment.cpp
+  app/environment.h
   app/file_watch.cpp
   app/file_watch.h
   app/files.cpp
@@ -187,6 +189,8 @@ add_library(sameframe_demos STATIC
   app/program_layout.h
   app/shader_params.cpp
   app/shader_params.h
+  app/shadow_cascades.cpp
+  app/shadow_cascades.h
   app/triangle.cpp
   app/triangle.h
   app/ui.cpp

@@ -16,9 +16,10 @@ public:
     // size is a multiple of 4
     sameframe::Result buffer(sameframe::BufferHandle target, const void* data, uint64_t size,
                              sameframe::Access after);
-    // tightly packed RGBA8, one mip after another
+    // tightly packed, one mip after another
     sameframe::Result texture(sameframe::TextureHandle target, const uint8_t* pixels,
-                              uint32_t width, uint32_t height, uint32_t mipCount);
+                              uint32_t width, uint32_t height, uint32_t mipCount,
+                              uint32_t texelBytes = 4);
     sameframe::Result finish();
 
 private:
