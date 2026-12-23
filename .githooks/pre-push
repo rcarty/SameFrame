@@ -45,16 +45,15 @@ if [ ! -f build/debug/compile_commands.json ]; then
 elif ! command -v clang-tidy >/dev/null; then
     fail "clang-tidy isn't on PATH"
 else
+    # first, as linting needs the headers it generates
+    built=1
+    cmake --build --preset debug || { built=0; fail "the debug build fails"; }
     # some backends only build on one platform, and SAMEFRAME_LINT picks which files to lint
     git ls-files "${SAMEFRAME_LINT:-*.cpp}" ':!third_party' | while read -r file; do
         grep -q "/$file\"" build/debug/compile_commands.json && printf '%s\0' "$file"
     done | xargs -0 -P 8 -n 1 clang-tidy -p build/debug --quiet ||
         fail "clang-tidy found problems"
-    if cmake --build --preset debug; then
-        ctest --test-dir build/debug --output-on-failure || fail "tests fail"
-    else
-        fail "the debug build fails"
-    fi
+    [ "$built" -eq 0 ] || ctest --test-dir build/debug --output-on-failure || fail "tests fail"
 fi
 
 [ "$failed" -eq 0 ] || echo "pre-push: nothing was pushed" >&2
