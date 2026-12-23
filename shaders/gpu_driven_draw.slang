@@ -263,7 +263,8 @@ float3 stars(float3 ray)
 {
     const float cells = 90;
     float3 size = abs(ray);
-    float3 onCube = ray / max(size.x, max(size.y, size.z)) * cells;
+    // just inside the cube, as rounding would pick a different cell on its faces
+    float3 onCube = ray / max(size.x, max(size.y, size.z)) * (cells - 0.01);
     float3 cell = floor(onCube);
     uint h = hash(uint3(int3(cell) + 1000));
     if ((h & 15) != 0) return 0;
