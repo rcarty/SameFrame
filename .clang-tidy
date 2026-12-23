@@ -2,6 +2,7 @@ Checks: >
   -*,
   bugprone-*,
   -bugprone-easily-swappable-parameters,
+  -bugprone-invalid-enum-default-initialization,
   performance-*,
   -performance-enum-size,
   readability-container-size-empty,

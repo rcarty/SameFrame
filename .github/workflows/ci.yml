@@ -1,0 +1,107 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+    paths-ignore: ['**.md', LICENSE]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# a newer push stops the older run
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  CMAKE_C_COMPILER_LAUNCHER: ccache
+  CMAKE_CXX_COMPILER_LAUNCHER: ccache
+  CCACHE_DIR: ${{ github.workspace }}/build/ccache
+  CCACHE_MAXSIZE: 300M
+
+jobs:
+  check:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            may-skip: none
+          # the runner has no Vulkan driver, Linux covers it
+          - os: windows-2025
+            may-skip: _vulkan
+    name: ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Install Linux packages
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -yq --no-install-recommends ccache mesa-vulkan-drivers vulkan-validationlayers \
+            libx11-dev libxcursor-dev libxext-dev libxfixes-dev libxi-dev libxkbcommon-dev libxrandr-dev libxss-dev \
+            libxtst-dev
+
+      - name: Set up Windows tools
+        if: runner.os == 'Windows'
+        run: |
+          name=ccache-4.14.4-windows-x86_64
+          cd "$RUNNER_TEMP"
+          curl -sSfLO "https://github.com/ccache/ccache/releases/download/v4.14.4/$name.zip"
+          echo "e3084bd3660319dd27d561edb95e33a926b11ca1617985ea50ed8a2ec24fe80e *$name.zip" | sha256sum -c
+          7z x "$name.zip" > /dev/null
+          cygpath -w "$PWD/$name" >> "$GITHUB_PATH"
+          {
+            echo CC=cl
+            echo CXX=cl
+            echo "SAMEFRAME_ADAPTER=Microsoft Basic Render Driver"
+            echo "SAMEFRAME_LINT=src/d3d12/*.cpp"
+          } >> "$GITHUB_ENV"
+
+      - name: Restore downloads
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            build/debug/_deps
+            !build/debug/_deps/*-build
+          key: deps-${{ matrix.os }}-${{ hashFiles('cmake/*.cmake') }}
+
+      - name: Restore compiler cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: build/ccache
+          key: ccache-${{ matrix.os }}-${{ github.sha }}
+          restore-keys: ccache-${{ matrix.os }}-
+
+      - name: Configure
+        run: |
+          if [ "$RUNNER_OS" = Windows ]; then
+            # ccache can't store separate debug files
+            cmd //c "tools\\vsdev.cmd cmake --preset debug -DCMAKE_MSVC_DEBUG_INFORMATION_FORMAT=Embedded"
+          else
+            cmake --preset debug
+          fi
+
+      - name: Run the pre-push checks
+        env:
+          BEFORE: ${{ github.event.before }}
+        run: |
+          git cat-file -e "$BEFORE^{commit}" 2>/dev/null || BEFORE=$(git rev-parse HEAD^)
+          echo "$GITHUB_REF $GITHUB_SHA $GITHUB_REF $BEFORE" | sh .githooks/pre-push 2>&1 | tee build/checks.log
+
+      - name: Check that no test was skipped
+        run: |
+          if grep '(Skipped)' build/checks.log | grep -v '${{ matrix.may-skip }}'; then
+            echo "::error::these tests need a software GPU, but didn't find one"
+            exit 1
+          fi

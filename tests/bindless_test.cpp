@@ -7,6 +7,7 @@
 #include "gpu_upload.h"
 #include "program_layout.h"
 #include "shader/shader_compiler.h"
+#include "test_adapter.h"
 
 namespace sf = sameframe;
 
@@ -247,6 +248,7 @@ int main(int argc, char** argv) {
     if (argc != 3 || !parseBackend(argv[2], &desc.backend)) return 2;
     Log log;
     desc.log = onLog;
+    desc.adapterName = testAdapter();
     desc.logUser = &log;
     sf::Result result = sf::Result::NotReady;
     sf::Device* device = createDeviceNow(desc, &result);

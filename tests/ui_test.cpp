@@ -16,6 +16,7 @@
 #include "live_shader.h"
 #include "sameframe/rhi.h"
 #include "shader_params.h"
+#include "test_adapter.h"
 
 namespace sf = sameframe;
 
@@ -299,6 +300,7 @@ int main(int argc, char** argv) {
     sf::DeviceDesc desc;
     if (argc != 3 || !parseBackend(argv[2], &desc.backend)) return 2;
     desc.log = onLog;
+    desc.adapterName = testAdapter();
     Created created;
     sf::createDevice(desc, onDevice, &created);
     if (created.result == sf::Result::Unsupported) return kSkipped;

@@ -12,6 +12,7 @@
 #include "files.h"
 #include "gltf_scene.h"
 #include "image/compare.h"
+#include "test_adapter.h"
 
 namespace sf = sameframe;
 
@@ -108,6 +109,7 @@ bool testDrawing(const std::string& shaders, const std::string& path) {
         sf::DeviceDesc desc;
         desc.backend = backend;
         desc.log = onLog;
+        desc.adapterName = testAdapter();
         desc.logUser = &errors;
         Created created;
         sf::createDevice(desc, onDevice, &created);

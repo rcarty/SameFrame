@@ -6,6 +6,7 @@
 #include "camera_controllers.h"
 #include "demo.h"
 #include "image/compare.h"
+#include "test_adapter.h"
 
 namespace sf = sameframe;
 
@@ -86,6 +87,7 @@ int main(int argc, char** argv) {
         sf::DeviceDesc desc;
         desc.backend = backend;
         desc.log = onLog;
+        desc.adapterName = testAdapter();
         desc.logUser = &errors;
         Created created;
         sf::createDevice(desc, onDevice, &created);

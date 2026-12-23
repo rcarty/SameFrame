@@ -4,6 +4,7 @@
 #include <cstdlib>
 
 #include "backend.h"
+#include "test_adapter.h"
 
 namespace sf = sameframe;
 
@@ -45,6 +46,7 @@ int main(int argc, char** argv) {
     if (argc != 3 || !parseBackend(argv[2], &desc.backend)) return 2;
     int errors = 0;
     desc.log = onLog;
+    desc.adapterName = testAdapter();
     desc.logUser = &errors;
     Created created;
     sf::createDevice(desc, onDevice, &created);

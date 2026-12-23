@@ -12,6 +12,7 @@
 #include "gpu_sort/sort_harness.h"
 #include "image/compare.h"
 #include "shader_params.h"
+#include "test_adapter.h"
 
 namespace sf = sameframe;
 
@@ -240,6 +241,7 @@ int main(int argc, char** argv) {
         sf::DeviceDesc desc;
         desc.backend = backend;
         desc.log = onLog;
+        desc.adapterName = testAdapter();
         desc.logUser = &errors;
         sf::Result result = sf::Result::NotReady;
         if (sf::Device* device = createDeviceNow(desc, &result)) {

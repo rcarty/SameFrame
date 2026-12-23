@@ -8,6 +8,7 @@
 #include <vector>
 
 #include "backend.h"
+#include "test_adapter.h"
 
 namespace sf = sameframe;
 
@@ -495,6 +496,7 @@ int main(int argc, char** argv) {
     Test test;
     test.shaders = argv[1];
     desc.log = onLog;
+    desc.adapterName = testAdapter();
     desc.logUser = &test;
     sf::createDevice(desc, onDevice, &test);
     if (test.created == sf::Result::Unsupported) return kSkipped;

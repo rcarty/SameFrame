@@ -3,6 +3,7 @@
 #include <string>
 #include <vector>
 
+#include "../test_adapter.h"
 #include "backend.h"
 #include "gpu_sort.h"
 #include "sort_cases.h"
@@ -128,6 +129,7 @@ int main(int argc, char** argv) {
 
     int errors = 0;
     desc.log = onLog;
+    desc.adapterName = testAdapter();
     desc.logUser = &errors;
     sf::Result created = sf::Result::NotReady;
     sf::Device* device = createDeviceNow(desc, &created);
