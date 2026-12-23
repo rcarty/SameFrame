@@ -5,6 +5,7 @@
 #include <string>
 #include <thread>
 
+#include "causes.h"
 #include "generate.h"
 #include "hunter.h"
 #include "worker.h"
@@ -16,6 +17,7 @@ namespace {
 constexpr const char* kUsage =
     "shader_hunt <folder>          looks for shader bugs, or carries on where it stopped\n"
     "shader_hunt --case <folder>   runs one that it found\n"
+    "shader_hunt --group <folder>  sorts what a hunt found by cause, into causes.md\n"
     "shader_hunt --show <seed>     prints the shader that a seed makes\n"
     "\n"
     "It stops with Ctrl+C, or when there's a file called stop in the folder.\n"
@@ -34,6 +36,7 @@ struct Arguments {
     hunt::WorkerOptions worker;
     bool isWorker = false;
     bool isCase = false;
+    bool group = false;
     bool show = false;
 };
 
@@ -90,6 +93,10 @@ bool parse(int argc, char** argv, Arguments* out) {
             out->isCase = true;
             hunt.folder = value;
             ok = true;
+        } else if (name == "--group") {
+            out->group = true;
+            hunt.folder = value;
+            ok = true;
         } else if (name == "--show") {
             out->show = true;
             ok = number(value, &hunt.firstSeed);
@@ -133,5 +140,6 @@ int main(int argc, char** argv) {
         std::fputs(hunt::printProgram(shader.program).c_str(), stdout);
         return 0;
     }
+    if (arguments.group) return hunt::groupFindings(arguments.hunt.folder) ? 0 : 2;
     return arguments.isCase ? hunt::runCase(arguments.hunt) : hunt::huntBugs(arguments.hunt);
 }

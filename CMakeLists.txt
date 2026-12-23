@@ -317,6 +317,8 @@ sameframe_options(shader_pack)
 add_library(shader_hunt_core STATIC
   tools/shader_hunt/case_files.cpp
   tools/shader_hunt/case_files.h
+  tools/shader_hunt/causes.cpp
+  tools/shader_hunt/causes.h
   tools/shader_hunt/evaluate.cpp
   tools/shader_hunt/generate.cpp
   tools/shader_hunt/generate.h

@@ -2,6 +2,7 @@
 #include <string>
 #include <vector>
 
+#include "causes.h"
 #include "report.h"
 
 namespace {
@@ -34,6 +35,14 @@ bool blames(const std::vector<Outcome>& outcomes, const char* who) {
     return ok;
 }
 
+bool splits(const std::string& problem, const std::vector<const char*>& causes) {
+    const std::vector<std::string> got = hunt::causesOf(problem);
+    bool ok = got.size() == causes.size();
+    for (size_t i = 0; ok && i < got.size(); ++i) ok = got[i].rfind(causes[i], 0) == 0;
+    if (!ok) std::fprintf(stderr, "FAILED: the causes of %s\n", problem.c_str());
+    return ok;
+}
+
 }
 
 int main() {
@@ -53,5 +62,21 @@ int main() {
     ok =
         blames({wrong(Backend::Vulkan), wrong(Backend::WebGPU), fine}, "Slang, as unrelated") && ok;
     ok = blames({wrong(Backend::Vulkan), wrong(Backend::OpenGL)}, "Slang's front end") && ok;
+
+    // a known cause has to match what describeProblem writes
+    const Outcome fallthrough =
+        bad(Backend::Vulkan, Verdict::Failed, "pipeline",
+            "invalid SPIR-V: Case construct that targets '6[%6]' has invalid branch to block '8'");
+    const Outcome shift = bad(Backend::WebGPU, Verdict::Failed, "pipeline",
+                              "Error while parsing WGSL: :4:3 error: '65536 << 31' cannot be "
+                              "represented as 'u32'");
+    ok = splits(hunt::describeProblem({fallthrough, crash, fine}),
+                {"Slang: a `case`", "Slang, or maybe DXC"}) &&
+         ok;
+    ok = splits(hunt::describeProblem({shift, wrong(Backend::Vulkan), wrong(Backend::D3D12)}),
+                {"Slang: a constant shift", "Check each one: wrong answers on vulkan, d3d12"}) &&
+         ok;
+    ok = splits("opengl failed in pipeline: one; two", {"Not known: opengl failed in pipeline"}) &&
+         ok;
     return ok ? 0 : 1;
 }

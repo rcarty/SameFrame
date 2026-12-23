@@ -17,6 +17,7 @@
 #include <utility>
 
 #include "case_files.h"
+#include "causes.h"
 #include "generate.h"
 #include "report.h"
 #include "shrink.h"
@@ -113,6 +114,7 @@ public:
         fs::remove_all(options_.folder + "/work", error);
         fs::remove(stopFile, error);
         save();
+        if (!problems_.empty()) groupFindings(options_.folder);
         if (broken_) {
             std::fprintf(stderr, "the workers can't start, so nothing more was tested\n");
             return 2;
