@@ -3,6 +3,7 @@
 #include <cstdio>
 #include <cstring>
 
+#include "format.h"
 #include "webgpu/webgpu_backend.h"
 #include "webgpu/webgpu_internal.h"
 
@@ -97,12 +98,11 @@ WebgpuDevice::WebgpuDevice()
 
 void WebgpuDevice::log(LogLevel level, const char* format, ...) {
     if (!log_) return;
-    char message[4096];
     va_list args;
     va_start(args, format);
-    std::vsnprintf(message, sizeof(message), format, args);
+    const std::string message = formatMessage(format, args);
     va_end(args);
-    log_(level, message, logUser_);
+    log_(level, message.c_str(), logUser_);
 }
 
 WGPUCallbackMode WebgpuDevice::callbackMode() const {

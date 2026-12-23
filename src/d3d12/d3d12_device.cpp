@@ -5,6 +5,7 @@
 
 #include "d3d12/d3d12_backend.h"
 #include "d3d12/d3d12_internal.h"
+#include "format.h"
 
 // Windows reads these from the exe to find the Agility SDK
 extern "C" {
@@ -66,12 +67,11 @@ D3D12Device::D3D12Device()
 
 void D3D12Device::log(LogLevel level, const char* format, ...) {
     if (!log_) return;
-    char message[1024];
     va_list args;
     va_start(args, format);
-    std::vsnprintf(message, sizeof(message), format, args);
+    const std::string message = formatMessage(format, args);
     va_end(args);
-    log_(level, message, logUser_);
+    log_(level, message.c_str(), logUser_);
 }
 
 Result D3D12Device::check(HRESULT result, const char* what) {

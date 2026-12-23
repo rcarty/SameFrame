@@ -77,6 +77,7 @@ sameframe_options(image_compare)
 
 add_library(sameframe_rhi STATIC
   include/sameframe/rhi.h
+  src/format.h
   src/pool.h
   src/rhi.cpp
   src/validation/access_tracker.cpp

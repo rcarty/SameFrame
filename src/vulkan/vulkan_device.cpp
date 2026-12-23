@@ -5,6 +5,7 @@
 #include <iterator>
 #include <new>
 
+#include "format.h"
 #include "vulkan/vulkan_backend.h"
 #include "vulkan/vulkan_internal.h"
 
@@ -150,12 +151,11 @@ VulkanDevice::VulkanDevice()
 
 void VulkanDevice::log(LogLevel level, const char* format, ...) {
     if (!log_) return;
-    char message[1024];
     va_list args;
     va_start(args, format);
-    std::vsnprintf(message, sizeof(message), format, args);
+    const std::string message = formatMessage(format, args);
     va_end(args);
-    log_(level, message, logUser_);
+    log_(level, message.c_str(), logUser_);
 }
 
 Result VulkanDevice::check(VkResult result, const char* what) {

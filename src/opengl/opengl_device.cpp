@@ -2,6 +2,7 @@
 #include <cstdarg>
 #include <cstdio>
 
+#include "format.h"
 #include "opengl/opengl_backend.h"
 #include "opengl/opengl_internal.h"
 
@@ -57,12 +58,11 @@ OpenglDevice::OpenglDevice()
 
 void OpenglDevice::log(LogLevel level, const char* format, ...) {
     if (!log_) return;
-    char message[4096];
     va_list args;
     va_start(args, format);
-    std::vsnprintf(message, sizeof(message), format, args);
+    const std::string message = formatMessage(format, args);
     va_end(args);
-    log_(level, message, logUser_);
+    log_(level, message.c_str(), logUser_);
 }
 
 void OpenglDevice::runThread() {
