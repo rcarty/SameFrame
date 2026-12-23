@@ -1,6 +1,7 @@
 #include <spirv_cross_c.h>
 
 #include <algorithm>
+#include <cctype>
 #include <cstring>
 
 #include "opengl/opengl_internal.h"
@@ -28,10 +29,29 @@ SIGNED(ivec3, uvec3, vec3, bvec3)
 SIGNED(ivec4, uvec4, vec4, bvec4)
 )";
 
+// whether there's a comma before the bracket that closes these
+bool hasManyArguments(const std::string& glsl, size_t at) {
+    for (int depth = 0; at < glsl.size() && depth >= 0; ++at) {
+        const char c = glsl[at];
+        if (c == ',' && depth == 0) return true;
+        if (c == '(' || c == '[') ++depth;
+        if (c == ')' || c == ']') --depth;
+    }
+    return false;
+}
+
 void useSignedCasts(std::string* glsl) {
     for (const std::string cast : {"float(int(", "vec2(ivec2(", "vec3(ivec3(", "vec4(ivec4("}) {
         const size_t outer = cast.find('(') + 1;
         for (size_t at = glsl->find(cast); at != std::string::npos; at = glsl->find(cast, at)) {
+            const size_t arguments = at + cast.size();
+            // uvec4(ivec4()) ends the same way, but has no floats in it
+            const bool isOther =
+                at > 0 && std::isalnum(static_cast<unsigned char>((*glsl)[at - 1]));
+            if (isOther || hasManyArguments(*glsl, arguments)) {
+                at = arguments;
+                continue;
+            }
             glsl->replace(at + outer, cast.size() - outer, "asSigned(");
         }
     }
