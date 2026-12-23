@@ -258,6 +258,11 @@ void WebgpuDevice::requestDevice(Startup* startup) {
     toggles.enabledToggles = &kSkipValidation;
     toggles.disabledToggleCount = 1;
     toggles.disabledToggles = &kQuantise;
+    WGPUDawnCacheDeviceDescriptor cache = WGPU_DAWN_CACHE_DEVICE_DESCRIPTOR_INIT;
+    cache.loadDataFunction = loadCached;
+    cache.storeDataFunction = storeCached;
+    cache.functionUserdata = this;
+    toggles.chain.next = &cache.chain;
     info.nextInChain = &toggles.chain;
 #endif
     info.deviceLostCallbackInfo.mode = WGPUCallbackMode_AllowSpontaneous;
@@ -297,6 +302,26 @@ void WebgpuDevice::requestDevice(Startup* startup) {
         self->finishStartup(state, self->createTransientBuffer(state->transientBytesPerFrame));
     };
     startup->next = wgpuAdapterRequestDevice(adapter_, &info, callback);
+}
+
+// Dawn asks for the size first, and 0 means it isn't there
+size_t WebgpuDevice::loadCached(const void* key, size_t keySize, void* value, size_t valueSize,
+                                void* user) {
+    auto* self = static_cast<WebgpuDevice*>(user);
+    const std::lock_guard<std::mutex> lock(self->cacheMutex_);
+    const auto found = self->cache_.find(std::string(static_cast<const char*>(key), keySize));
+    if (found == self->cache_.end()) return 0;
+    const std::string& data = found->second;
+    if (value && valueSize >= data.size()) std::memcpy(value, data.data(), data.size());
+    return data.size();
+}
+
+void WebgpuDevice::storeCached(const void* key, size_t keySize, const void* value, size_t valueSize,
+                               void* user) {
+    auto* self = static_cast<WebgpuDevice*>(user);
+    const std::lock_guard<std::mutex> lock(self->cacheMutex_);
+    self->cache_[std::string(static_cast<const char*>(key), keySize)] =
+        std::string(static_cast<const char*>(value), valueSize);
 }
 
 void WebgpuDevice::finishStartup(Startup* startup, Result result) {

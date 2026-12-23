@@ -6,6 +6,7 @@
 #include <memory>
 #include <mutex>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 #include "pool.h"
@@ -230,6 +231,10 @@ private:
     Result createInstance();
     void requestAdapter(Startup* startup);
     void requestDevice(Startup* startup);
+    static size_t loadCached(const void* key, size_t keySize, void* value, size_t valueSize,
+                             void* user);
+    static void storeCached(const void* key, size_t keySize, const void* value, size_t valueSize,
+                            void* user);
     void finishStartup(Startup* startup, Result result);
     static void completeStartup(Startup* startup);
     bool acceptAdapter(WGPUAdapter adapter, const Startup& startup);
@@ -262,6 +267,10 @@ private:
     WGPUQueue queue_ = nullptr;
     bool canBlock_ = false;
     std::atomic<bool> lost_{false};
+
+    // compiled shaders, as pipelines and reloads often share them
+    std::mutex cacheMutex_;
+    std::unordered_map<std::string, std::string> cache_;
 
     BufferHandle transientBuffer_;
     std::unique_ptr<char[]> transientMemory_;
