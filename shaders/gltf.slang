@@ -10,15 +10,15 @@ import bindless;
 
 struct Params
 {
-    [Range(-180, 180, 160)] float lightTurn;
+    [Group("Light")] [Range(-180, 180, 160)] float lightTurn;
     [Range(0, 90, 75)] float lightHeight;
     [Range(0, 20, 4)] float lightStrength;
     [Color(1, 0.93, 0.82)] float3 lightColor;
-    [Range(0, 2, 1)] float skyLight;
+    [Group("Sky")] [Range(0, 2, 1)] float skyLight;
     [Range(0, 4, 1)] float exposure;
 #if RAY_QUERY
-    bool rayShadows;                      // only does something on GPUs with ray tracing
-    [Range(0, 5, 0.5)] float sunSize;     // in degrees, bigger makes softer shadows
+    [Group("Shadows")] bool rayShadows;  // only does something on GPUs with ray tracing
+    [Range(0, 5, 0.5)] float sunSize;    // in degrees, bigger makes softer shadows
     [Range(1, 16, 4)] uint shadowRays;
 #endif
 };

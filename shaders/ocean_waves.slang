@@ -3,13 +3,13 @@ import ui;
 
 struct Params
 {
-    [Range(1, 30, 16)] float windSpeed;     // metres a second
+    [Group("Wind")] [Range(1, 30, 16)] float windSpeed;     // metres a second
     [Range(-180, 180, 35)] float windTurn;  // where it blows to
     [Range(10, 1000, 250)] float fetch;     // kilometres of open sea behind it
-    [Range(0, 8, 1.6)] float swellHeight;   // metres
+    [Group("Swell")] [Range(0, 8, 1.6)] float swellHeight;   // metres
     [Range(40, 400, 190)] float swellLength;
     [Range(-180, 180, -25)] float swellTurn;
-    [Range(0, 1.5, 1)] float choppiness;
+    [Group("Waves")] [Range(0, 1.5, 1)] float choppiness;
     [Range(0.5, 1.2, 0.95)] float foam;
 };
 

@@ -18,6 +18,7 @@
 #include "difference.h"
 #include "headless.h"
 #include "image/compare.h"
+#include "layout.h"
 #include "options.h"
 #include "pane.h"
 #include "panel.h"
@@ -262,23 +263,12 @@ bool writeReport(const Panes& panes, const Options& options, sf::ShaderCompiler&
 
 void saveFromWindow(App& app, const Panes& panes, sf::ShaderCompiler& compiler) {
     // the size they're drawn at now, as it could matter
-    uint32_t width = panes[0]->rect().width;
-    for (const auto& pane : panes) width = std::min(width, pane->rect().width);
-    const ShaderCheck check = runCheck(app, panes, compiler, width, panes[0]->rect().height);
+    const Rect& picture = panes[0]->layout().picture;
+    const ShaderCheck check = runCheck(app, panes, compiler, picture.width, picture.height);
     const std::string name = saveName("case", app.demo.label());
     app.saved = check.worksAnywhere()
                     ? saveMessage(saveTestCase(name, check, nullptr), name)
                     : "Nothing to save, as this shader doesn't run on any backend";
-}
-
-Rect paneRect(SDL_Window* window, size_t index, size_t count) {
-    int width = 0;
-    int height = 0;
-    SDL_GetWindowSizeInPixels(window, &width, &height);
-    const size_t left = static_cast<size_t>(width) * index / count;
-    const size_t right = static_cast<size_t>(width) * (index + 1) / count;
-    return {static_cast<uint32_t>(left), 0, static_cast<uint32_t>(right - left),
-            static_cast<uint32_t>(height)};
 }
 
 void moveCamera(App& app, const SDL_Event& event) {
@@ -321,6 +311,9 @@ void handleEvent(App& app, const SDL_Event& event) {
 #if !defined(__EMSCRIPTEN__)
     if (event.type == SDL_EVENT_KEY_DOWN && event.key.key == SDLK_ESCAPE) app.running = false;
 #endif
+    if (event.type == SDL_EVENT_KEY_DOWN && event.key.key == SDLK_H && !event.key.repeat) {
+        app.hidesPanels = !app.hidesPanels;
+    }
     moveCamera(app, event);
 }
 
@@ -354,6 +347,7 @@ bool startDemo(App& app, const Panes& panes, const std::string& name) {
 
 // compares the last pictures that arrived, then asks for the next ones
 void updateDifference(App& app, const Panes& panes) {
+    const bool showsHeat = app.shownView() == PictureView::Difference;
     if (!app.compares() || panes.size() < 2) {
         app.difference.clear();
         return;
@@ -363,30 +357,48 @@ void updateDifference(App& app, const Panes& panes) {
     const sf::Image* first = panes[0]->captured(app.capture);
     for (size_t i = 1; i < panes.size(); ++i) {
         const sf::Image* other = panes[i]->captured(app.capture);
-        if (!waiting && first && other)
-            app.difference.update(i, *first, *other, app.showsDifference);
-        if (!app.showsDifference) continue;
-        app.difference.draw(i, panes[i]->rect(),
+        if (!waiting && first && other) app.difference.update(i, *first, *other, showsHeat);
+        if (!showsHeat) continue;
+        app.difference.draw(i, panes[i]->layout().picture,
                             std::string(backendName(panes[0]->backend())) + " and " +
                                 backendName(panes[i]->backend()));
     }
     if (!waiting) ++app.capture;
 }
 
+bool placePanes(const Panes& panes, const App& app) {
+    int width = 0;
+    int height = 0;
+    SDL_GetWindowSizeInPixels(app.window, &width, &height);
+    LayoutSetup setup;
+    setup.view = app.shownView();
+    setup.panes = panes.size();
+    setup.single = app.single;
+    setup.cuts = app.cuts;
+    setup.area = pictureArea(app);
+    setup.width = static_cast<uint32_t>(std::max(width, 1));
+    setup.height = static_cast<uint32_t>(std::max(height, 1));
+    const std::vector<PaneLayout> layouts = layoutPanes(setup);
+    bool ok = true;
+    for (size_t i = 0; i < panes.size(); ++i) {
+        panes[i]->setLayout(layouts[i]);
+        ok = panes[i]->resize(setup.width, setup.height) && ok;
+    }
+    return ok;
+}
+
 bool drawPanes(const Panes& panes, const App& app, bool capture) {
     bool ok = true;
     PaneFrame frame = {app.frame, app.params, app.ui};
-    for (size_t i = 0; i < panes.size(); ++i) {
-        const Rect rect = paneRect(app.window, i, panes.size());
-        if (rect != panes[i]->rect()) ok = panes[i]->move(rect) && ok;
-        if (!app.compares() || panes.size() < 2) continue;
-        // panes can be a pixel apart in width, so use the narrowest
-        frame.offscreenWidth = i == 0 ? rect.width : std::min(frame.offscreenWidth, rect.width);
-        frame.offscreenHeight = rect.height;
-        frame.capture = capture ? app.capture : 0;
+    if (capture) frame.capture = app.capture;
+    // each one draws the whole picture, and the others cover what it isn't showing
+    for (const auto& pane : panes) {
+        if (pane->layout().visible) ok = ok && pane->draw(frame);
     }
-    for (const auto& pane : panes) ok = ok && pane->draw(frame);
-    for (const auto& pane : panes) ok = pane->present() && ok;
+    for (const auto& pane : panes) pane->applyLayout();
+    for (const auto& pane : panes) {
+        if (pane->layout().visible) ok = pane->present() && ok;
+    }
     return ok;
 }
 
@@ -402,6 +414,8 @@ bool stepTiming(App& app, const Panes& panes) {
     }
     Pane& pane = *panes[app.timing.current()];
     app.ui.beginFrame();
+    drawPanel(app, panes);
+    drawPaneNames(app, panes);
     drawTimingProgress(app, pane);
     app.ui.endFrame();
     PaneFrame frame = {app.frame, app.params, app.ui};
@@ -415,10 +429,12 @@ bool stepTiming(App& app, const Panes& panes) {
 bool drawFrame(App& app, const Panes& panes) {
     app.ui.beginFrame();
     drawPanel(app, panes);
+    const bool placed = placePanes(panes, app);
     const uint64_t last = app.capture;
     updateDifference(app, panes);
+    drawPaneNames(app, panes);
     app.ui.endFrame();
-    if (!drawPanes(panes, app, app.capture != last)) return false;
+    if (!placed || !drawPanes(panes, app, app.capture != last)) return false;
     ++app.frame.number;
     return true;
 }
@@ -461,10 +477,14 @@ bool runLoop(App& app, const Panes& panes, const Options& options, sf::ShaderCom
             app.wantsTestCase = false;
             saveFromWindow(app, panes, compiler);
         }
+        if (app.startsTiming) {
+            startTiming(app, panes, compiler, false);
+            app.startsTiming = false;
+        }
         if (app.wantsTiming) {
             app.wantsTiming = false;
             app.showsTimes = false;
-            startTiming(app, panes, compiler, false);
+            app.startsTiming = true;
         }
         waitForBrowser();
     }
@@ -473,9 +493,15 @@ bool runLoop(App& app, const Panes& panes, const Options& options, sf::ShaderCom
 
 bool openPanes(SDL_Window* window, const Panes& panes) {
     const bool child = panes.size() > 1;
-    for (size_t i = 0; i < panes.size(); ++i) {
-        if (panes[i]->openWindow(window, paneRect(window, i, panes.size()), child)) continue;
-        std::fprintf(stderr, "can't open a pane for %s\n", backendName(panes[i]->backend()));
+    int width = 0;
+    int height = 0;
+    SDL_GetWindowSizeInPixels(window, &width, &height);
+    for (const auto& pane : panes) {
+        if (pane->openWindow(window, static_cast<uint32_t>(width), static_cast<uint32_t>(height),
+                             child)) {
+            continue;
+        }
+        std::fprintf(stderr, "can't open a pane for %s\n", backendName(pane->backend()));
         return false;
     }
     return true;
@@ -495,13 +521,18 @@ bool runWindow(App& app, const Panes& panes, const Options& options, sf::ShaderC
         std::fprintf(stderr, "can't open a window: %s\n", SDL_GetError());
         return false;
     }
-    SDL_SetWindowMinimumSize(app.window, 320, 180);
+    // room for the panel, a picture and every button
+    const float scale =
+        SDL_GetWindowDisplayScale(app.window) / SDL_GetWindowPixelDensity(app.window);
+    SDL_SetWindowMinimumSize(app.window, static_cast<int>(840.0f * scale),
+                             static_cast<int>(420.0f * scale));
+    app.cuts = evenCuts(panes.size());
     if (!openPanes(app.window, panes) || !startDemo(app, panes, options.demo.name)) return false;
     const auto working = std::find_if(panes.begin(), panes.end(),
                                       [](const auto& pane) { return pane->demo() != nullptr; });
     if (!startCamera(options, *(*working)->demo(), app)) return false;
-    app.showsDifference = options.view == View::Difference;
-    app.wantsTiming = options.view == View::Timing;
+    app.view = options.view;
+    app.wantsTiming = options.startsTiming;
     return app.ui.init(app.window) && runLoop(app, panes, options, compiler);
 }
 

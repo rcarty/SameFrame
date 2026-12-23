@@ -11,4 +11,6 @@ struct ChartLine {
 };
 
 // a line chart in milliseconds for the current ImGui window, with values on hover
-void drawChart(const char* id, const std::vector<ChartLine>& lines, uint64_t firstFrame);
+// a width of 0 is wide enough to stand alone
+void drawChart(const char* id, const std::vector<ChartLine>& lines, uint64_t firstFrame,
+               float width = 0.0f, bool showsKey = true);

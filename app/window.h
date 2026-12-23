@@ -24,7 +24,16 @@ void waitForBrowser();
 
 bool nativeWindow(SDL_Window* window, sameframe::NativeWindow* out);
 
+// a window inside another that cuts it off, so what's on show can change without a new swapchain
+struct ChildWindow {
+    sameframe::NativeWindow clip;
+    sameframe::NativeWindow content;
+};
+
 // child windows let the mouse through to the main window, and only work on Win32 and X11
-bool createChildWindow(SDL_Window* parent, const Rect& rect, sameframe::NativeWindow* out);
-void moveChildWindow(const sameframe::NativeWindow& child, const Rect& rect);
-void destroyChildWindow(const sameframe::NativeWindow& child);
+// they start in the top left corner, behind any made before
+bool createChildWindow(SDL_Window* parent, uint32_t width, uint32_t height, ChildWindow* out);
+void resizeChildWindow(const ChildWindow& child, uint32_t width, uint32_t height);
+void clipChildWindow(const ChildWindow& child, uint32_t width, uint32_t height);
+void showChildWindow(const ChildWindow& child, bool visible);
+void destroyChildWindow(const ChildWindow& child);

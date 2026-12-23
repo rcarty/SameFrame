@@ -14,3 +14,10 @@ public struct ColorAttribute
     float g;
     float b;
 };
+
+// a heading for this value and the ones after it
+[__AttributeUsage(_AttributeTargets.Var)]
+public struct GroupAttribute
+{
+    string name;
+};

@@ -20,18 +20,19 @@ GitHub runs the same checks on Windows and Linux after each push to `main`, on s
 
 `build/debug/strict_test tests/strict` runs 44 small checks with known answers on every backend and shows them side by side. They cover maths, atomics, packing, NaN, struct layout, barriers, filtering, blending and depth. Add `--only "sin and cos"` for one check, or `--broken` to put a mistake in every shader and see that each one is caught.
 
-Each backend gets its own pane, and they all draw the same frame with the same camera. Drag with the left mouse button to orbit, drag with the right to pan, and scroll to zoom.
+Every backend draws the same picture with the same camera, and each one shows a slice of it. Drag the lines between them to compare, or double-click one to even them out. The buttons underneath switch to whole pictures in a grid, or a single backend. Drag the picture to orbit, drag with the right mouse button to pan, and scroll to zoom. Press H to hide the panels.
 
-Save a file in `shaders` while it runs and every pane picks it up. If it doesn't compile, the panel shows why and the last good one stays. Values in a shader's `params` buffer become sliders, set up with `[Range(min, max, default)]` and `[Color(r, g, b)]` as in [cube.slang](shaders/cube.slang). The **demo** menu switches demo, and the options below start with one. The panel also times each backend. Use the release preset for real numbers, as other builds check for mistakes too.
+Save a file in `shaders` while it runs and every pane picks it up. If it doesn't compile, the panel shows why and the last good one stays. Values in a shader's `params` buffer become sliders, set up with `[Range(min, max, default)]` and `[Color(r, g, b)]` as in [cube.slang](shaders/cube.slang). `[Group("Sun")]` puts a heading over a value and those after it, and whole numbers from 0 to 1 become switches. Click a slider's number to type one. **Demos** switches demo, and the options below start with one. **Times** shows how long each backend takes. Use the release preset for real numbers, as other builds check for mistakes too.
 
 - `--backend vulkan,d3d12` picks which ones to show, and `--backend vulkan` shows just one.
 - `--demo triangle` draws one triangle instead.
-- `--demo mpm` drops a marble knot made of Gaussian splats onto the floor, which stretch and squash with it. Its material slider goes from jelly (0) to sand, snow and liquid (3). Set `splats` to 0 to draw each particle as a ball instead.
-- `--demo gpu_driven` draws a planet with a ring of a million rocks. Compute shaders pick what's visible and write the draws, so the CPU does the same work however many there are. Set `occlusion` to 0 to draw hidden rocks too, or `freeze` to 1 to keep the current list while you fly around.
+- `--demo mpm` drops a marble knot made of Gaussian splats onto the floor, which stretch and squash with it. Its material slider goes from jelly (0) to sand, snow and liquid (3). Turn off **Splats** to draw each particle as a ball instead.
+- `--demo gpu_driven` draws a planet with a ring of a million rocks. Compute shaders pick what's visible and write the draws, so the CPU does the same work however many there are. Turn off **Occlusion** to draw hidden rocks too, or turn on **Freeze** to keep the current list while you fly around.
 - `--demo ocean` draws a deep sea made of 49,000 waves, added up with FFTs in compute shaders. Sliders set the wind, swell, foam, sun and clouds. The sea loops every 273 seconds, and never loses accuracy however long it runs.
-- `--demo gltf` draws a glTF scene with metal and roughness materials, a sun that casts shadows, and a sky that lights it and shows in reflections. The **scene** menu lists what's in the `scenes` folder, and `cmake --build --preset debug --target sponza` downloads Sponza into it, which has [its own licence](https://github.com/KhronosGroup/glTF-Sample-Assets/tree/main/Models/Sponza). You can also drop a `.glb` or `.gltf` file on the window, or start with `--scene file.glb`. On Vulkan and D3D12, tick `rayShadows` to trace the shadows instead, which softens them with distance. GPUs without ray tracing, WebGPU and OpenGL keep using shadow maps.
+- `--demo gltf` draws a glTF scene with metal and roughness materials, a sun that casts shadows, and a sky that lights it and shows in reflections. **Demos** lists what's in the `scenes` folder, and `cmake --build --preset debug --target sponza` downloads Sponza into it, which has [its own licence](https://github.com/KhronosGroup/glTF-Sample-Assets/tree/main/Models/Sponza). You can also drop a `.glb` or `.gltf` file on the window, or start with `--scene file.glb`. On Vulkan and D3D12, turn on **Ray shadows** to trace the shadows instead, which softens them with distance. GPUs without ray tracing, WebGPU and OpenGL keep using shadow maps.
 - `--shader file.slang` runs a shader of your own, see below.
-- `--set size=0.5` starts a slider somewhere else, and can be used more than once.
+- `--set size=0.5` starts a slider somewhere else, and can be used more than once. It takes the name in the shader.
+- `--view grid` starts with another view: `split`, `grid`, `single` or `difference`.
 - `--camera file.txt` starts from a camera saved with the panel's **Save camera** button.
 
 `sameframe --help` lists the rest.
@@ -65,8 +66,8 @@ sameframe --shader file.slang --check result
 
 ### Comparing backends
 
-- **Differences:** tick **Show differences**, or start with `--view difference`. The first pane keeps its picture, and the others show where theirs doesn't match it.
-- **Timings:** the times in the panel are rough, as the panes slow each other down. **Time one at a time** gives each backend the GPU to itself, then draws a graph and can save it.
+- **Differences:** press **Differences**, or start with `--view difference`. The first pane keeps its picture, and the others show where theirs doesn't match it.
+- **Timings:** the live times are rough, as the backends slow each other down. **Time one at a time** gives each backend the GPU to itself, then draws a graph and can save it.
 
 These run without opening a window:
 

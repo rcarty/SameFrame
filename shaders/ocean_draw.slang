@@ -4,12 +4,12 @@ import ui;
 
 struct Params
 {
-    [Range(-180, 180, 20)] float sunTurn;
+    [Group("Sun")] [Range(-180, 180, 20)] float sunTurn;
     [Range(1, 80, 5.5)] float sunHeight;
-    [Range(0, 6, 1)] float haze;
+    [Group("Sky")] [Range(0, 6, 1)] float haze;
     [Range(0, 4, 1)] float exposure;
     [Range(0, 1, 0.5)] float clouds;
-    [Range(0, 1, 0.25)] float ripples;  // how rough the water is between the smallest waves
+    [Group("Water")] [Range(0, 1, 0.25)] float ripples;  // how rough the water is between the smallest waves
     [Color(0.006, 0.055, 0.085)] float3 waterColor;
     [Color(0.02, 0.3, 0.3)] float3 crestColor;
 };

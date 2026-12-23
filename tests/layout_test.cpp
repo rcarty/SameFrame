@@ -1,0 +1,102 @@
+#include "layout.h"
+
+#include <cstdio>
+#include <vector>
+
+namespace {
+
+int failures = 0;
+
+void check(bool ok, const char* what) {
+    if (ok) return;
+    std::fprintf(stderr, "FAILED: %s\n", what);
+    ++failures;
+}
+
+LayoutSetup makeSetup(PictureView view, size_t panes) {
+    LayoutSetup setup;
+    setup.view = view;
+    setup.panes = panes;
+    setup.cuts = evenCuts(panes);
+    setup.area = {345, 0, 1255, 847};
+    setup.width = 1600;
+    setup.height = 900;
+    return setup;
+}
+
+bool contains(const Rect& rect, uint32_t x, uint32_t y) {
+    return x >= rect.x && y >= rect.y && x < rect.x + rect.width && y < rect.y + rect.height;
+}
+
+// the first pane that isn't cut off there is the one on the screen
+size_t paneAt(const std::vector<PaneLayout>& panes, uint32_t x, uint32_t y) {
+    for (size_t i = 0; i < panes.size(); ++i) {
+        if (panes[i].visible && x < panes[i].clipWidth && y < panes[i].clipHeight) return i;
+    }
+    return panes.size();
+}
+
+void testCoversWindow(PictureView view, size_t count) {
+    const LayoutSetup setup = makeSetup(view, count);
+    const std::vector<PaneLayout> panes = layoutPanes(setup);
+    check(panes.size() == count, "one layout for each pane");
+    bool covered = true;
+    bool shown = true;
+    for (uint32_t y = 0; y < setup.height; y += 7) {
+        for (uint32_t x = 0; x < setup.width; x += 7) {
+            const size_t top = paneAt(panes, x, y);
+            covered = covered && top < count;
+            for (size_t i = 0; i < count; ++i) {
+                if (panes[i].visible && contains(panes[i].shown, x, y)) shown = shown && top == i;
+            }
+        }
+    }
+    check(covered, "no gaps in the window");
+    check(shown, "each picture is on top where it should be");
+}
+
+void testSplit() {
+    LayoutSetup setup = makeSetup(PictureView::Split, 4);
+    moveCut(setup.cuts, 1, 0.6f);
+    const std::vector<PaneLayout> panes = layoutPanes(setup);
+    uint32_t x = setup.area.x;
+    for (const PaneLayout& pane : panes) {
+        check(pane.picture == setup.area, "every slice is of the same picture");
+        check(pane.shown.x == x, "slices touch");
+        x += pane.shown.width;
+    }
+    check(x == setup.area.x + setup.area.width, "slices fill the area");
+}
+
+void testCuts() {
+    std::vector<float> cuts = evenCuts(4);
+    check(cuts.size() == 3 && cuts[1] == 0.5f, "even cuts");
+    moveCut(cuts, 1, 2.0f);
+    check(cuts[1] > cuts[0] && cuts[1] < cuts[2], "a cut can't pass the next one");
+    moveCut(cuts, 0, -1.0f);
+    check(cuts[0] > 0.0f, "a cut stays inside");
+    check(evenCuts(1).empty(), "one pane has no cuts");
+}
+
+void testGrid() {
+    const std::vector<PaneLayout> panes = layoutPanes(makeSetup(PictureView::Difference, 4));
+    for (const PaneLayout& pane : panes) {
+        check(pane.picture.width == panes[0].picture.width &&
+                  pane.picture.height == panes[0].picture.height,
+              "grid pictures are the same size");
+    }
+    check(panes[2].picture.x == panes[0].picture.x && panes[2].picture.y > panes[0].picture.y,
+          "four panes are two by two");
+}
+
+}
+
+int main() {
+    for (const PictureView view : {PictureView::Split, PictureView::Grid, PictureView::Single}) {
+        for (size_t count = 1; count <= 6; ++count) testCoversWindow(view, count);
+    }
+    testSplit();
+    testCuts();
+    testGrid();
+    return failures == 0 ? 0 : 1;
+}

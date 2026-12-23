@@ -8,7 +8,7 @@ namespace sameframe {
 
 namespace {
 
-constexpr uint32_t kMagic = 0x34504653;  // "SFP4"
+constexpr uint32_t kMagic = 0x35504653;  // "SFP5"
 
 class Writer {
 public:
@@ -99,6 +99,7 @@ void visit(Archive& archive, Program& program) {
     archive.count(program.params);
     for (auto& param : program.params) {
         visitAll(archive, param.name);
+        visitAll(archive, param.group);
         archive.value(param.type);
         archive.value(param.components);
         archive.value(param.offset);

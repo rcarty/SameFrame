@@ -4,8 +4,8 @@ import ui;
 
 struct Params
 {
-    [Range(1, 80, 5.5)] float sunHeight;  // degrees
-    [Range(0, 6, 1)] float haze;
+    [Group("Sun")] [Range(1, 80, 5.5)] float sunHeight;  // degrees
+    [Group("Sky")] [Range(0, 6, 1)] float haze;
 };
 
 struct Sky

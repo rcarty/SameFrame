@@ -69,64 +69,123 @@ LRESULT CALLBACK childProc(HWND window, UINT message, WPARAM wparam, LPARAM lpar
 
 }
 
-bool createChildWindow(SDL_Window* parent, const Rect& rect, sf::NativeWindow* out) {
-    if (!nativeWindow(parent, out)) return false;
-    auto* instance = static_cast<HINSTANCE>(out->display);
+namespace {
+
+HWND makeChild(HWND parent, HINSTANCE instance, uint32_t width, uint32_t height) {
+    return CreateWindowExW(WS_EX_NOPARENTNOTIFY, kChildClass, L"",
+                           WS_CHILD | WS_VISIBLE | WS_CLIPSIBLINGS | WS_CLIPCHILDREN, 0, 0,
+                           static_cast<int>(width), static_cast<int>(height), parent, nullptr,
+                           instance, nullptr);
+}
+
+void resize(const sf::NativeWindow& window, uint32_t width, uint32_t height) {
+    SetWindowPos(static_cast<HWND>(window.window), nullptr, 0, 0, static_cast<int>(width),
+                 static_cast<int>(height), SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+}
+
+}
+
+bool createChildWindow(SDL_Window* parent, uint32_t width, uint32_t height, ChildWindow* out) {
+    if (!nativeWindow(parent, &out->clip)) return false;
+    out->content = out->clip;
+    auto* instance = static_cast<HINSTANCE>(out->clip.display);
     WNDCLASSW info = {};
     info.lpfnWndProc = childProc;
     info.hInstance = instance;
     info.lpszClassName = kChildClass;
     // fails harmlessly after the first pane
     RegisterClassW(&info);
-    out->window = CreateWindowExW(
-        WS_EX_NOPARENTNOTIFY, kChildClass, L"", WS_CHILD | WS_VISIBLE | WS_CLIPSIBLINGS,
-        static_cast<int>(rect.x), static_cast<int>(rect.y), static_cast<int>(rect.width),
-        static_cast<int>(rect.height), static_cast<HWND>(out->window), nullptr, instance, nullptr);
-    return out->window != nullptr;
+    HWND clip = makeChild(static_cast<HWND>(out->clip.window), instance, width, height);
+    out->clip.window = clip;
+    if (!clip) return false;
+    SetWindowPos(clip, HWND_BOTTOM, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+    out->content.window = makeChild(clip, instance, width, height);
+    if (!out->content.window) DestroyWindow(clip);
+    return out->content.window != nullptr;
 }
 
-void moveChildWindow(const sf::NativeWindow& child, const Rect& rect) {
-    SetWindowPos(static_cast<HWND>(child.window), nullptr, static_cast<int>(rect.x),
-                 static_cast<int>(rect.y), static_cast<int>(rect.width),
-                 static_cast<int>(rect.height), SWP_NOZORDER | SWP_NOACTIVATE);
+void resizeChildWindow(const ChildWindow& child, uint32_t width, uint32_t height) {
+    resize(child.content, width, height);
 }
 
-void destroyChildWindow(const sf::NativeWindow& child) {
-    DestroyWindow(static_cast<HWND>(child.window));
+void clipChildWindow(const ChildWindow& child, uint32_t width, uint32_t height) {
+    resize(child.clip, width, height);
+}
+
+void showChildWindow(const ChildWindow& child, bool visible) {
+    ShowWindow(static_cast<HWND>(child.clip.window), visible ? SW_SHOWNA : SW_HIDE);
+}
+
+void destroyChildWindow(const ChildWindow& child) {
+    DestroyWindow(static_cast<HWND>(child.clip.window));
 }
 
 #elif defined(__linux__)
 
-bool createChildWindow(SDL_Window* parent, const Rect& rect, sf::NativeWindow* out) {
-    if (!nativeWindow(parent, out) || out->kind != sf::NativeWindow::Kind::Xlib) return false;
-    auto* display = static_cast<Display*>(out->display);
-    out->xlibWindow =
-        XCreateSimpleWindow(display, out->xlibWindow, static_cast<int>(rect.x),
-                            static_cast<int>(rect.y), rect.width, rect.height, 0, 0, 0);
-    XMapWindow(display, out->xlibWindow);
+namespace {
+
+Display* displayOf(const sf::NativeWindow& window) { return static_cast<Display*>(window.display); }
+
+void resize(const sf::NativeWindow& window, uint32_t width, uint32_t height) {
+    XResizeWindow(displayOf(window), window.xlibWindow, width, height);
+    XSync(displayOf(window), False);
+}
+
+}
+
+bool createChildWindow(SDL_Window* parent, uint32_t width, uint32_t height, ChildWindow* out) {
+    if (!nativeWindow(parent, &out->clip)) return false;
+    if (out->clip.kind != sf::NativeWindow::Kind::Xlib) return false;
+    out->content = out->clip;
+    Display* display = displayOf(out->clip);
+    out->clip.xlibWindow =
+        XCreateSimpleWindow(display, out->clip.xlibWindow, 0, 0, width, height, 0, 0, 0);
+    out->content.xlibWindow =
+        XCreateSimpleWindow(display, out->clip.xlibWindow, 0, 0, width, height, 0, 0, 0);
+    // keeps the old picture until there's a new one, instead of flashing black
+    XSetWindowBackgroundPixmap(display, out->clip.xlibWindow, None);
+    XSetWindowBackgroundPixmap(display, out->content.xlibWindow, None);
+    XLowerWindow(display, out->clip.xlibWindow);
+    XMapWindow(display, out->content.xlibWindow);
+    XMapWindow(display, out->clip.xlibWindow);
     XSync(display, False);
     return true;
 }
 
-void moveChildWindow(const sf::NativeWindow& child, const Rect& rect) {
-    auto* display = static_cast<Display*>(child.display);
-    XMoveResizeWindow(display, child.xlibWindow, static_cast<int>(rect.x), static_cast<int>(rect.y),
-                      rect.width, rect.height);
-    XSync(display, False);
+void resizeChildWindow(const ChildWindow& child, uint32_t width, uint32_t height) {
+    resize(child.content, width, height);
 }
 
-void destroyChildWindow(const sf::NativeWindow& child) {
-    XDestroyWindow(static_cast<Display*>(child.display), child.xlibWindow);
+void clipChildWindow(const ChildWindow& child, uint32_t width, uint32_t height) {
+    resize(child.clip, width, height);
+}
+
+void showChildWindow(const ChildWindow& child, bool visible) {
+    if (visible) {
+        XMapWindow(displayOf(child.clip), child.clip.xlibWindow);
+    } else {
+        XUnmapWindow(displayOf(child.clip), child.clip.xlibWindow);
+    }
+    XSync(displayOf(child.clip), False);
+}
+
+void destroyChildWindow(const ChildWindow& child) {
+    XDestroyWindow(displayOf(child.clip), child.clip.xlibWindow);
 }
 
 #else
 
-bool createChildWindow(SDL_Window* /*parent*/, const Rect& /*rect*/, sf::NativeWindow* /*out*/) {
+bool createChildWindow(SDL_Window* /*parent*/, uint32_t /*width*/, uint32_t /*height*/,
+                       ChildWindow* /*out*/) {
     return false;
 }
 
-void moveChildWindow(const sf::NativeWindow& /*child*/, const Rect& /*rect*/) {}
+void resizeChildWindow(const ChildWindow& /*child*/, uint32_t /*width*/, uint32_t /*height*/) {}
 
-void destroyChildWindow(const sf::NativeWindow& /*child*/) {}
+void clipChildWindow(const ChildWindow& /*child*/, uint32_t /*width*/, uint32_t /*height*/) {}
+
+void showChildWindow(const ChildWindow& /*child*/, bool /*visible*/) {}
+
+void destroyChildWindow(const ChildWindow& /*child*/) {}
 
 #endif

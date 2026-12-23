@@ -7,6 +7,7 @@
 
 #include "demo.h"
 #include "gpu_timer.h"
+#include "layout.h"
 #include "live_shader.h"
 #include "offscreen.h"
 #include "program_layout.h"
@@ -25,14 +26,11 @@ struct PaneFrame {
     const DemoFrame& demo;
     const ShaderParams& params;
     const Ui& ui;
-    // set to draw the demo at this size first, so every pane can match exactly
-    uint32_t offscreenWidth = 0;
-    uint32_t offscreenHeight = 0;
     uint64_t capture = 0;  // not 0 to read the picture back under this number
     bool uiOnly = false;
 };
 
-// one backend, with its own device, demo and part of the main window
+// one backend, with its own device and demo, and a window that covers the main one
 class Pane {
 public:
     explicit Pane(PaneDesc desc) : desc_(std::move(desc)) {}
@@ -41,9 +39,13 @@ public:
     Pane& operator=(const Pane&) = delete;
 
     sameframe::Result createDevice();
-    // a child window if `child` is set, or else the whole main window
-    bool openWindow(SDL_Window* parent, const Rect& rect, bool child);
-    bool move(const Rect& rect);
+    // a child window if `child` is set, or else the main window
+    bool openWindow(SDL_Window* parent, uint32_t width, uint32_t height, bool child);
+    // the size of the main window, which every pane has
+    bool resize(uint32_t width, uint32_t height);
+    void setLayout(const PaneLayout& layout);
+    // call once the new pictures are drawn, so there's no gap before they show
+    void applyLayout();
 
     // draw every pane before presenting any, so they change together
     bool draw(const PaneFrame& frame);
@@ -65,7 +67,7 @@ public:
 
     sameframe::Backend backend() const { return desc_.backend; }
     sameframe::Device& device() { return *device_; }
-    const Rect& rect() const { return rect_; }
+    const PaneLayout& layout() const { return layout_; }
     const Demo* demo() const { return demo_.get(); }
     // the ones the demo is using
     sameframe::Span<const sameframe::ShaderProgram> programs() const {
@@ -90,6 +92,7 @@ private:
     sameframe::Result prepareDemo(const PaneFrame& frame, const sameframe::SurfaceImage& image);
     void recordDemo(sameframe::CommandList& cmd, const PaneFrame& frame,
                     const sameframe::SurfaceImage& image);
+    bool drawsDirectly(const PaneFrame& frame, const sameframe::SurfaceImage& image) const;
     void recordBlit(sameframe::CommandList& cmd, const PaneFrame& frame,
                     const sameframe::SurfaceImage& image);
     sameframe::Result record(const PaneFrame& frame);
@@ -113,8 +116,11 @@ private:
     double cpuMilliseconds_ = 0.0;
     sameframe::SurfaceHandle surface_;
     sameframe::Format format_ = sameframe::Format::Unknown;
-    sameframe::NativeWindow window_;
-    Rect rect_;
+    ChildWindow window_;  // only the content if it's the main window
+    PaneLayout layout_;
+    PaneLayout applied_;
+    uint32_t width_ = 0;
+    uint32_t height_ = 0;
     uint32_t demoWidth_ = 0;
     uint32_t demoHeight_ = 0;
     bool ownsWindow_ = false;

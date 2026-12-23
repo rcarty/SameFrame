@@ -4,7 +4,7 @@ import ui;
 
 struct Params
 {
-    [Range(0.1, 0.6, 0.3)] float radius;
+    [Group("Drawing")] [Range(0.1, 0.6, 0.3)] float radius;
 };
 
 struct Drawing

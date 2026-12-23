@@ -13,6 +13,7 @@ enum class ParamType : uint8_t { Float, Int, Uint, Bool };
 // one value in the shader's params buffer
 struct ShaderParam {
     std::string name;
+    std::string group;  // a heading, shared with those after it
     ParamType type = ParamType::Float;
     uint32_t components = 1;
     uint32_t offset = 0;

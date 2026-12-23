@@ -17,6 +17,7 @@
 #include "sameframe/rhi.h"
 #include "shader_params.h"
 #include "test_adapter.h"
+#include "widgets.h"
 
 namespace sf = sameframe;
 
@@ -63,7 +64,7 @@ import shared;
 struct Params
 {
     [Range(0, 2, 0.5)] float size;
-    [Color(1, 0.5, 0)] float3 tint;
+    [Group("Paint")] [Color(1, 0.5, 0)] float3 tint;
     [Range(1, 8, 3)] uint count;
     bool on;
 };
@@ -104,6 +105,12 @@ void testSavedWhileCompiling(const std::filesystem::path& file) {
     check(!files.changed(), "a change is only reported once");
 }
 
+void testNames() {
+    check(friendlyName("sunTurn") == "Sun turn", "a name in camel case");
+    check(friendlyName("cull seen before") == "Cull seen before", "a name with spaces");
+    check(friendlyName("size") == "Size" && friendlyName("").empty(), "short names");
+}
+
 void testReload(sf::Backend backend, const std::string& shaderDir) {
     const std::filesystem::path folder =
         std::filesystem::temp_directory_path() / (std::string("sameframe-") + backendName(backend));
@@ -127,6 +134,9 @@ void testReload(sf::Backend backend, const std::string& shaderDir) {
         std::fprintf(stderr, "%s", shader.messages().c_str());
         return;
     }
+    check(program.params[0].group.empty() && program.params[1].group == "Paint" &&
+              program.params[3].group == "Paint",
+          "a group covers the values after it");
     ShaderParams params;
     params.reset({&program, 1});
     check(valueOf<float>(params, program, "size") == 0.5f &&
@@ -306,6 +316,7 @@ int main(int argc, char** argv) {
     if (created.result == sf::Result::Unsupported) return kSkipped;
     if (!created.device) return 1;
     std::printf("%s on %s\n", backendName(desc.backend), created.device->caps().adapterName);
+    testNames();
     testReload(desc.backend, argv[1]);
     testDraw(*created.device, argv[1]);
     sf::destroyDevice(created.device);

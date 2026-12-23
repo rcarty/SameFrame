@@ -43,7 +43,7 @@ function(sameframe_page target)
     "SHELL:--embed-file \"${CMAKE_SOURCE_DIR}/assets@/assets\""
     "SHELL:--shell-file \"${CMAKE_SOURCE_DIR}/web/shell.html\""
     "SHELL:--pre-js \"${CMAKE_BINARY_DIR}/${target}_arguments.js\"")
-  file(GLOB assets CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/assets/*")
+  file(GLOB_RECURSE assets CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/assets/*")
   set_property(TARGET ${target} APPEND PROPERTY LINK_DEPENDS
     ${assets} ${web_programs} "${CMAKE_SOURCE_DIR}/web/shell.html" "${CMAKE_BINARY_DIR}/${target}_arguments.js")
 endfunction()

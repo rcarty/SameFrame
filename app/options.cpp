@@ -13,7 +13,7 @@ namespace sf = sameframe;
 
 namespace {
 
-constexpr const char* kViews[] = {"picture", "difference", "timing"};
+constexpr const char* kViews[] = {"split", "grid", "single", "difference"};
 
 bool parseBackends(const std::string& text, std::vector<sf::Backend>* out) {
     out->clear();
@@ -36,10 +36,14 @@ bool parseDemo(const std::string& text, std::string* out) {
                        [&](const DemoInfo& demo) { return text == demo.name; });
 }
 
-bool parseView(const std::string& text, View* out) {
+bool parseView(const std::string& text, Options* out) {
+    if (text == "timing") {
+        out->startsTiming = true;
+        return true;
+    }
     for (size_t i = 0; i < std::size(kViews); ++i) {
         if (text != kViews[i]) continue;
-        *out = static_cast<View>(i);
+        out->view = static_cast<PictureView>(i);
         return true;
     }
     return false;
@@ -100,7 +104,7 @@ bool parseOption(const std::string& name, const std::string& value, Options* out
     if (name == "--size") return parseSize(value, out);
     if (name == "--switch-to") return parseDemo(value, &out->switchTo);
     if (name == "--backend") return parseBackends(value, &out->backends);
-    if (name == "--view") return parseView(value, &out->view);
+    if (name == "--view") return parseView(value, out);
     if (name == "--set") return parseSetting(value, &out->params);
     if (name == "--frames") return parseNumber(value, &out->frames);
     if (name == "--frame") {
@@ -127,7 +131,7 @@ void printUsage() {
         "  --camera file.txt       a camera saved from the panel\n"
         "  --set name=value        starts a slider there, colours are r,g,b\n"
         "in a window:\n"
-        "  --view picture|difference|timing\n"
+        "  --view split|grid|single|difference|timing\n"
         "  --frames n              quits after this many\n"
         "  --switch-to demo        changes demo halfway through --frames\n"
         "without a window:\n"

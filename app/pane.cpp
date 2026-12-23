@@ -63,28 +63,41 @@ sf::Result Pane::createDevice() {
     return deviceResult_;
 }
 
-bool Pane::openWindow(SDL_Window* parent, const Rect& rect, bool child) {
-    rect_ = rect;
+bool Pane::openWindow(SDL_Window* parent, uint32_t width, uint32_t height, bool child) {
+    width_ = width;
+    height_ = height;
     if (child) {
-        ownsWindow_ = createChildWindow(parent, rect, &window_);
+        ownsWindow_ = createChildWindow(parent, width, height, &window_);
         if (!ownsWindow_) return false;
-    } else if (!nativeWindow(parent, &window_)) {
+    } else if (!nativeWindow(parent, &window_.content)) {
         return false;
     }
     sf::SurfaceDesc desc;
-    desc.window = window_;
-    desc.width = rect.width;
-    desc.height = rect.height;
+    desc.window = window_.content;
+    desc.width = width;
+    desc.height = height;
     timer_.keepFrames(kFramesKept);
     return timer_.init(*device_) == sf::Result::Ok &&
            device_->createSurface(desc, &surface_) == sf::Result::Ok;
 }
 
-bool Pane::move(const Rect& rect) {
-    const bool resized = rect.width != rect_.width || rect.height != rect_.height;
-    rect_ = rect;
-    if (ownsWindow_) moveChildWindow(window_, rect);
-    return !resized || recover(sf::Result::SurfaceOutdated);
+bool Pane::resize(uint32_t width, uint32_t height) {
+    if (width == width_ && height == height_) return true;
+    width_ = width;
+    height_ = height;
+    if (ownsWindow_) resizeChildWindow(window_, width, height);
+    return recover(sf::Result::SurfaceOutdated);
+}
+
+void Pane::setLayout(const PaneLayout& layout) { layout_ = layout; }
+
+void Pane::applyLayout() {
+    const PaneLayout old = std::exchange(applied_, layout_);
+    if (!ownsWindow_) return;
+    if (layout_.clipWidth != old.clipWidth || layout_.clipHeight != old.clipHeight) {
+        clipChildWindow(window_, layout_.clipWidth, layout_.clipHeight);
+    }
+    if (layout_.visible != old.visible) showChildWindow(window_, layout_.visible);
 }
 
 bool Pane::setDemo(const DemoOptions& options) {
@@ -158,7 +171,7 @@ bool Pane::setFormat(sf::Format format) {
     sf::ShaderProgram blit;
     std::string messages;
     if (!desc_.compiler->compile(desc_.backend, "imgui", &ui, &messages) ||
-        !desc_.compiler->compile(desc_.backend, "blit", &blit, &messages)) {
+        !desc_.compiler->compile(desc_.backend, "pane", &blit, &messages)) {
         std::fprintf(stderr, "%s", messages.c_str());
         return false;
     }
@@ -194,7 +207,7 @@ void Pane::shutdownBlit() {
 // restoring a minimised window needs a resize even though its size is the same
 bool Pane::recover(sf::Result result) {
     if (result == sf::Result::SurfaceOutdated) {
-        result = device_->resizeSurface(surface_, rect_.width, rect_.height);
+        result = device_->resizeSurface(surface_, width_, height_);
     }
     return result == sf::Result::Ok || result == sf::Result::NotReady;
 }
@@ -215,12 +228,14 @@ bool Pane::draw(const PaneFrame& frame) {
     return recover(result);
 }
 
+bool Pane::drawsDirectly(const PaneFrame& frame, const sf::SurfaceImage& image) const {
+    return frame.capture == 0 && layout_.picture == Rect{0, 0, image.width, image.height};
+}
+
 sf::Result Pane::prepareDemo(const PaneFrame& frame, const sf::SurfaceImage& image) {
-    uint32_t width = image.width;
-    uint32_t height = image.height;
-    if (frame.offscreenWidth > 0) {
-        width = frame.offscreenWidth;
-        height = frame.offscreenHeight;
+    const uint32_t width = layout_.picture.width;
+    const uint32_t height = layout_.picture.height;
+    if (!drawsDirectly(frame, image)) {
         const sf::TextureHandle old = offscreen_.texture();
         sf::Result result = offscreen_.resize(*device_, format_, width, height);
         if (result == sf::Result::Ok && (old != offscreen_.texture() || !blitGroup_)) {
@@ -243,7 +258,7 @@ sf::Result Pane::prepareDemo(const PaneFrame& frame, const sf::SurfaceImage& ima
 }
 
 void Pane::recordDemo(sf::CommandList& cmd, const PaneFrame& frame, const sf::SurfaceImage& image) {
-    const bool direct = frame.offscreenWidth == 0;
+    const bool direct = drawsDirectly(frame, image);
     std::vector<std::vector<uint8_t>> bytes;
     bytes.reserve(programs_.size());
     for (const sf::ShaderProgram& program : programs_) bytes.push_back(frame.params.pack(program));
@@ -277,12 +292,22 @@ void Pane::recordBlit(sf::CommandList& cmd, const PaneFrame& frame, const sf::Su
     cmd.barrier({}, barriers);
     sf::ColorAttachment colors[1];
     colors[0].view = image.view;
+    colors[0].clear[3] = 1.0f;
     sf::RenderPassDesc pass;
     pass.name = "blit";
     pass.colors = colors;
     cmd.beginRenderPass(pass);
     cmd.setPipeline(blitPipeline_);
     cmd.setBindGroup(0, blitGroup_);
+    const Rect& picture = layout_.picture;
+    const int32_t corner[4] = {static_cast<int32_t>(picture.x), static_cast<int32_t>(picture.y)};
+    cmd.setPushConstants(corner, sizeof(corner));
+    // the window can be a frame behind when it's resizing
+    const uint32_t right = std::min(picture.x + picture.width, image.width);
+    const uint32_t bottom = std::min(picture.y + picture.height, image.height);
+    if (right > picture.x && bottom > picture.y) {
+        cmd.setScissor(picture.x, picture.y, right - picture.x, bottom - picture.y);
+    }
     sf::DrawArgs args;
     args.vertexCount = 3;
     cmd.draw(args);
@@ -295,7 +320,8 @@ sf::Result Pane::record(const PaneFrame& frame) {
     sf::SurfaceImage image;
     sf::Result result = device_->acquire(surface_, &image);
     if (result != sf::Result::Ok) return result;
-    const bool ready = !programs_.empty() && !frame.uiOnly;
+    const bool ready = !programs_.empty() && !frame.uiOnly && layout_.picture.width > 0 &&
+                       layout_.picture.height > 0;
     if (ready) result = prepareDemo(frame, image);
     if (result != sf::Result::Ok) return result;
     const auto start = std::chrono::steady_clock::now();
@@ -319,7 +345,7 @@ sf::Result Pane::record(const PaneFrame& frame) {
         barrier[0].before = sf::Access::ColorTarget;
         cmd->barrier({}, barrier);
     }
-    ui_.record(*device_, *cmd, frame.ui, image.view, {rect_.x, rect_.y, image.width, image.height});
+    ui_.record(*device_, *cmd, frame.ui, image.view, {0, 0, image.width, image.height});
 
     barrier[0].before = sf::Access::ColorTarget;
     barrier[0].after = sf::Access::Present;
@@ -331,7 +357,7 @@ sf::Result Pane::record(const PaneFrame& frame) {
     cpuMilliseconds_ = smoothed(cpuMilliseconds_, taken.count());
     if (result != sf::Result::Ok) return result;
     timer_.read(*device_);
-    if (ready && frame.offscreenWidth > 0 && frame.capture != 0) {
+    if (ready && frame.capture != 0) {
         captureNumber_ = frame.capture;
         result = offscreen_.read(*device_);
     }

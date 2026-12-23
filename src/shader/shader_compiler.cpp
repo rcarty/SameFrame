@@ -112,7 +112,11 @@ bool readParam(slang::VariableLayoutReflection* field, ShaderParam* out) {
         for (uint32_t k = 0; k < std::min(attribute->getArgumentCount(), 3u); ++k) {
             attribute->getArgumentValueFloat(k, &values[k]);
         }
-        if (std::strcmp(attribute->getName(), "Range") == 0) {
+        if (std::strcmp(attribute->getName(), "Group") == 0) {
+            size_t size = 0;
+            const char* text = attribute->getArgumentValueString(0, &size);
+            if (text) out->group.assign(text, size);
+        } else if (std::strcmp(attribute->getName(), "Range") == 0) {
             out->hasRange = true;
             out->min = values[0];
             out->max = values[1];
@@ -135,6 +139,7 @@ bool readParams(slang::VariableLayoutReflection* buffer, ShaderProgram* out,
     for (unsigned i = 0; i < type->getFieldCount(); ++i) {
         slang::VariableLayoutReflection* field = type->getFieldByIndex(i);
         ShaderParam param;
+        if (!out->params.empty()) param.group = out->params.back().group;
         if (!readParam(field, &param)) {
             return fail(messages, field->getName(), "params can only be 32-bit values and vectors");
         }

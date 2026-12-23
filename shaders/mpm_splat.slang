@@ -3,7 +3,7 @@ import ui;
 
 struct Params
 {
-    [Range(0, 1, 1)] int splats;  // 0 draws balls
+    [Group("Drawing")] [Range(0, 1, 1)] int splats;  // 0 draws balls
     [Range(0.25, 2, 1)] float splatSize;
 };
 

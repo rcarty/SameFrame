@@ -8,6 +8,8 @@
 #include <cstring>
 #include <utility>
 
+#include "widgets.h"
+
 namespace sf = sameframe;
 
 namespace {
@@ -40,14 +42,78 @@ void setDefault(const sf::ShaderParam& param, uint32_t* out) {
     for (uint32_t i = 0; i < param.components; ++i) toBits(param.type, param.value[i], &out[i]);
 }
 
-void drawBools(const sf::ShaderParam& param, uint32_t* values) {
+bool isSwitch(const sf::ShaderParam& param) {
+    if (param.type == sf::ParamType::Bool) return true;
+    return param.type != sf::ParamType::Float && param.hasRange && param.min == 0.0f &&
+           param.max == 1.0f;
+}
+
+const char* formatOf(const sf::ShaderParam& param) {
+    if (param.type == sf::ParamType::Int) return "%d";
+    if (param.type != sf::ParamType::Float) return "%u";
+    constexpr float kWide = 100.0f;
+    constexpr float kNarrow = 0.5f;
+    const float range = param.hasRange ? param.max - param.min : 1.0f;
+    if (range > kWide) return "%.0f";
+    return range <= kNarrow ? "%.3f" : "%.2f";
+}
+
+void drawSwitches(const sf::ShaderParam& param, uint32_t* values) {
+    const float width = ImGui::GetContentRegionAvail().x;
+    const float left = ImGui::GetCursorPosX();
+    ImGui::TextUnformatted(friendlyName(param.name).c_str());
     for (uint32_t i = 0; i < param.components; ++i) {
+        const auto fromRight = static_cast<float>(param.components - i);
+        ImGui::SameLine(left + width - scaled(40.0f) * fromRight + scaled(8.0f));
         ImGui::PushID(static_cast<int>(i));
         bool on = values[i] != 0;
-        if (i > 0) ImGui::SameLine();
-        const bool last = i + 1 == param.components;
-        if (ImGui::Checkbox(last ? param.name.c_str() : "##", &on)) values[i] = on ? 1 : 0;
+        if (toggleSwitch("on", &on)) values[i] = on ? 1 : 0;
         ImGui::PopID();
+    }
+}
+
+void drawSliders(const sf::ShaderParam& param, uint32_t* values) {
+    const ImGuiDataType type = dataType(param.type);
+    const char* format = formatOf(param);
+    uint32_t low = 0;
+    uint32_t high = 0;
+    toBits(param.type, param.min, &low);
+    toBits(param.type, param.max, &high);
+    for (uint32_t i = 0; i < param.components; ++i) {
+        constexpr const char* kParts[] = {" x", " y", " z", " w"};
+        ImGui::PushID(static_cast<int>(i));
+        const std::string name = friendlyName(param.name) + (param.components > 1 ? kParts[i] : "");
+        ImGui::BeginGroup();
+        ImGui::TextUnformatted(name.c_str());
+        ImGui::SameLine();
+        ImGui::SetCursorPosY(ImGui::GetCursorPosY() - scaled(2.0f));
+        valueBox("value", type, &values[i], &low, &high, format);
+        ImGui::SetCursorPosY(ImGui::GetCursorPosY() - ImGui::GetStyle().ItemSpacing.y);
+        thinSlider("slider", type, &values[i], &low, &high, format);
+        ImGui::EndGroup();
+        ImGui::PopID();
+    }
+}
+
+void drawValue(const sf::ShaderParam& param, uint32_t* values) {
+    if (isSwitch(param)) {
+        drawSwitches(param, values);
+        return;
+    }
+    if (param.hasRange) {
+        drawSliders(param, values);
+        return;
+    }
+    ImGui::TextUnformatted(friendlyName(param.name).c_str());
+    ImGui::SetNextItemWidth(-1.0f);
+    auto* numbers = reinterpret_cast<float*>(values);
+    if (param.isColor && param.components == 3) {
+        ImGui::ColorEdit3("##color", numbers);
+    } else if (param.isColor) {
+        ImGui::ColorEdit4("##color", numbers);
+    } else {
+        ImGui::DragScalarN("##value", dataType(param.type), values,
+                           static_cast<int>(param.components), 0.01f);
     }
 }
 
@@ -153,31 +219,31 @@ void ShaderParams::reset(sf::Span<const sf::ShaderProgram> programs) {
 }
 
 void ShaderParams::drawUi() {
+    std::vector<std::string> groups;
+    for (const Value& item : values_) {
+        const std::string& group = item.param.group;
+        if (std::find(groups.begin(), groups.end(), group) == groups.end()) groups.push_back(group);
+    }
     ImGui::PushID(this);
-    for (Value& item : values_) {
-        const sf::ShaderParam& param = item.param;
-        uint32_t* value = item.bits;
-        const char* name = param.name.c_str();
-        const ImGuiDataType type = dataType(param.type);
-        const auto count = static_cast<int>(param.components);
-        if (param.type == sf::ParamType::Bool) {
-            drawBools(param, value);
-        } else if (param.isColor && count == 3) {
-            ImGui::ColorEdit3(name, reinterpret_cast<float*>(value));
-        } else if (param.isColor) {
-            ImGui::ColorEdit4(name, reinterpret_cast<float*>(value));
-        } else if (param.hasRange) {
-            uint32_t low = 0;
-            uint32_t high = 0;
-            toBits(param.type, param.min, &low);
-            toBits(param.type, param.max, &high);
-            ImGui::SliderScalarN(name, type, value, count, &low, &high);
-        } else {
-            ImGui::DragScalarN(name, type, value, count, 0.01f);
+    for (const std::string& group : groups) {
+        if (&group != groups.data()) {
+            ImGui::Dummy({0.0f, scaled(2.0f)});
+            ImGui::Separator();
+            ImGui::Dummy({0.0f, scaled(2.0f)});
+        }
+        if (!group.empty()) showText(group.c_str(), UiFont::Bold, 14.0f);
+        for (Value& item : values_) {
+            if (item.param.group != group) continue;
+            ImGui::PushID(item.param.name.c_str());
+            ImGui::BeginGroup();
+            drawValue(item.param, item.bits);
+            ImGui::EndGroup();
+            ImGui::PopID();
         }
     }
-    if (!values_.empty() && ImGui::Button("Reset sliders")) {
-        for (Value& item : values_) setDefault(item.param, item.bits);
-    }
     ImGui::PopID();
+}
+
+void ShaderParams::setDefaults() {
+    for (Value& item : values_) setDefault(item.param, item.bits);
 }

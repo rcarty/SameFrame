@@ -19,6 +19,9 @@ public:
     // keeps the value of anything whose name and type haven't changed
     void reset(sameframe::Span<const sameframe::ShaderProgram> programs);
     void drawUi();
+    // back to what the shaders ask for
+    void setDefaults();
+    bool isEmpty() const { return values_.empty(); }
 
     // laid out for this program, as offsets differ between backends
     std::vector<uint8_t> pack(const sameframe::ShaderProgram& program) const;

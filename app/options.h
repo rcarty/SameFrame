@@ -5,10 +5,9 @@
 #include <vector>
 
 #include "demo.h"
+#include "layout.h"
 #include "sameframe/rhi.h"
 #include "shader_params.h"
-
-enum class View : uint8_t { Picture, Difference, Timing };
 
 struct Options {
     std::string image;
@@ -22,7 +21,8 @@ struct Options {
     DemoOptions demo;
     ShaderParams params;
     std::vector<sameframe::Backend> backends;  // empty means all that work here
-    View view = View::Picture;
+    PictureView view = PictureView::Split;
+    bool startsTiming = false;
     uint64_t frame = 0;   // the one to save as an image
     uint32_t frames = 0;  // 0 means no limit
     uint32_t width = 1280;

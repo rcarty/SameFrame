@@ -4,12 +4,12 @@ import ui;
 
 struct Params
 {
-    [Range(-180, 180, 105)] float sunTurn;
+    [Group("Sun")] [Range(-180, 180, 105)] float sunTurn;
     [Range(-60, 60, 14)] float sunHeight;
     [Range(0, 10, 4)] float sunStrength;
-    [Range(0, 2, 0.4)] float bumps;
+    [Group("Surface")] [Range(0, 2, 0.4)] float bumps;
     [Range(0, 1, 0.35)] float dust;
-    [Range(0, 1, 0)] uint showDetail;
+    [Group("Rocks")] [Range(0, 1, 0)] uint showDetail;
 };
 
 struct Material

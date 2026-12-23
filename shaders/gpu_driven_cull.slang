@@ -3,10 +3,10 @@ import ui;
 
 struct Params
 {
-    [Range(1, 1000000, 1000000)] uint objects;
-    [Range(0, 1, 1)] uint occlusion;
+    [Group("Rocks")] [Range(1, 1000000, 1000000)] uint objects;
     [Range(0, 4, 0.5)] float smallestPixels;
     [Range(0.25, 4, 1)] float detail;
+    [Group("Culling")] [Range(0, 1, 1)] uint occlusion;
     [Range(0, 1, 0)] uint freeze;
 };
 

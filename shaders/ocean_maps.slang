@@ -3,7 +3,7 @@ import ui;
 
 struct Params
 {
-    [Range(0, 1.5, 1)] float choppiness;
+    [Group("Waves")] [Range(0, 1.5, 1)] float choppiness;
     [Range(0.5, 1.2, 0.95)] float foam;
 };
 

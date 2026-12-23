@@ -223,6 +223,8 @@ add_library(sameframe_demos STATIC
   app/gpu_upload.h
   app/headless.cpp
   app/headless.h
+  app/layout.cpp
+  app/layout.h
   app/live_shader.cpp
   app/live_shader.h
   app/mpm.cpp
@@ -260,6 +262,8 @@ add_library(sameframe_demos STATIC
   app/user_shader.h
   app/user_shader_files.cpp
   app/user_shader_files.h
+  app/widgets.cpp
+  app/widgets.h
   src/gpu_sort/sort_plan.cpp
   src/gpu_sort/sort_plan.h)
 target_include_directories(sameframe_demos PUBLIC app src)
@@ -531,6 +535,11 @@ add_executable(camera_test tests/camera_test.cpp)
 target_link_libraries(camera_test PRIVATE sameframe_camera)
 sameframe_options(camera_test)
 add_test(NAME camera COMMAND camera_test)
+
+add_executable(layout_test tests/layout_test.cpp)
+target_link_libraries(layout_test PRIVATE sameframe_demos)
+sameframe_options(layout_test)
+add_test(NAME layout COMMAND layout_test)
 
 add_executable(shader_program_test tests/shader_program_test.cpp)
 target_link_libraries(shader_program_test PRIVATE sameframe_shader)

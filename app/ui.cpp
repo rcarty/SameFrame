@@ -7,6 +7,8 @@
 #include <cstddef>
 #include <cstring>
 
+#include "widgets.h"
+
 namespace sf = sameframe;
 
 namespace {
@@ -63,14 +65,7 @@ bool Ui::init(SDL_Window* window) {
     io.BackendFlags |=
         ImGuiBackendFlags_RendererHasTextures | ImGuiBackendFlags_RendererHasVtxOffset;
     const float scale = SDL_GetWindowDisplayScale(window) / SDL_GetWindowPixelDensity(window);
-    ImGui::GetStyle().ScaleAllSizes(scale);
-    ImGui::GetStyle().FontScaleDpi = scale;
-    // left to itself, ImGui can change its mind about the font while the window resizes
-    if (scale > 1.0f) {
-        io.Fonts->AddFontDefaultVector();
-    } else {
-        io.Fonts->AddFontDefaultBitmap();
-    }
+    setupStyle(scale);
     return ImGui_ImplSDL3_InitForOther(window);
 }
 

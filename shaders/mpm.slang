@@ -15,7 +15,7 @@ static const int kLiquid = 3;
 
 struct Params
 {
-    [Range(0, 3, 0)] int material;
+    [Group("Material")] [Range(0, 3, 0)] int material;
     [Range(0, 0.3, 0.1)] float gravity;
     [Range(0.25, 1.5, 1)] float stiffness;
 };
