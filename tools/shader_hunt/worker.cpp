@@ -18,6 +18,8 @@
 
 #if defined(_WIN32)
 #include <windows.h>
+#elif defined(__linux__)
+#include <sys/prctl.h>
 #endif
 
 namespace sf = sameframe;
@@ -199,6 +201,8 @@ int runWorker(const WorkerOptions& options) {
 #if defined(_WIN32)
     SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX | SEM_NOOPENFILEERRORBOX);
     _set_abort_behavior(0, _WRITE_ABORT_MSG | _CALL_REPORTFAULT);
+#elif defined(__linux__)
+    prctl(PR_SET_DUMPABLE, 0);  // saving a core dump takes far longer than the test
 #endif
     Worker worker(options);
     if (!worker.start()) return 1;
