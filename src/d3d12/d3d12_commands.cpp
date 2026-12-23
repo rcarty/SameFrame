@@ -147,6 +147,84 @@ void D3D12CommandList::copyTextureToBuffer(const BufferTextureCopy& copy) {
     recordCopy(copy, false);
 }
 
+// 0 after an error
+D3D12_GPU_VIRTUAL_ADDRESS D3D12CommandList::writeInstances(Span<const AccelInstance> instances) {
+    // an empty scene still needs a real address
+    const TransientAlloc memory = allocTransient(
+        std::max<uint64_t>(instances.count, 1) * sizeof(D3D12_RAYTRACING_INSTANCE_DESC),
+        kUniformAlignment);
+    if (!memory.cpu) {
+        error("buildAccelStructs() ran out of transient memory");
+        return 0;
+    }
+    auto* out = static_cast<D3D12_RAYTRACING_INSTANCE_DESC*>(memory.cpu);
+    for (const AccelInstance& item : instances) {
+        const D3D12AccelStruct* bottom = device_.accelStructs.get(item.bottomLevel);
+        if (!bottom || bottom->maxInstances > 0) {
+            error("buildAccelStructs() got an instance without a live bottom level");
+            return 0;
+        }
+        D3D12_RAYTRACING_INSTANCE_DESC native = {};
+        std::memcpy(native.Transform, item.worldFromLocal, sizeof(native.Transform));
+        native.InstanceID = item.id & 0xffffff;
+        native.InstanceMask = item.mask;
+        // the default is clockwise, but as seen in left-handed space, so it's what we want
+        native.Flags = item.doubleSided ? D3D12_RAYTRACING_INSTANCE_FLAG_TRIANGLE_CULL_DISABLE
+                                        : D3D12_RAYTRACING_INSTANCE_FLAG_NONE;
+        native.AccelerationStructure = bottom->address;
+        std::memcpy(out++, &native, sizeof(native));
+    }
+    return device_.buffers.get(memory.buffer)->address + memory.offset;
+}
+
+// builds wait for earlier builds and rays, and everything later waits for the builds
+void D3D12CommandList::waitForAccelStructs(bool built) {
+    constexpr D3D12_BARRIER_SYNC kBuild =
+        D3D12_BARRIER_SYNC_BUILD_RAYTRACING_ACCELERATION_STRUCTURE;
+    constexpr D3D12_BARRIER_ACCESS kRead =
+        D3D12_BARRIER_ACCESS_RAYTRACING_ACCELERATION_STRUCTURE_READ;
+    constexpr D3D12_BARRIER_ACCESS kWrite =
+        D3D12_BARRIER_ACCESS_RAYTRACING_ACCELERATION_STRUCTURE_WRITE;
+    // scratch memory is written as unordered access
+    constexpr D3D12_BARRIER_ACCESS kScratch = D3D12_BARRIER_ACCESS_UNORDERED_ACCESS;
+    D3D12_GLOBAL_BARRIER barrier = {};
+    barrier.SyncBefore = kBuild | D3D12_BARRIER_SYNC_ALL_SHADING;
+    barrier.SyncAfter = kBuild | D3D12_BARRIER_SYNC_ALL_SHADING;
+    barrier.AccessBefore = built ? kWrite | kScratch : kRead | kWrite | kScratch;
+    barrier.AccessAfter = built ? kRead : kRead | kWrite | kScratch;
+    D3D12_BARRIER_GROUP group = {};
+    group.Type = D3D12_BARRIER_TYPE_GLOBAL;
+    group.NumBarriers = 1;
+    group.pGlobalBarriers = &barrier;
+    cmd_->Barrier(1, &group);
+}
+
+void D3D12CommandList::buildAccelStructs(Span<const AccelBuild> builds) {
+    if (!require(State::Recording, "buildAccelStructs()") || builds.count == 0) return;
+    waitForAccelStructs(false);
+    for (const AccelBuild& build : builds) {
+        const D3D12AccelStruct* target = device_.accelStructs.get(build.target);
+        const D3D12Buffer* scratch = device_.buffers.get(build.scratch);
+        if (!target || !scratch || build.scratchOffset % kAccelScratchAlignment != 0 ||
+            build.scratchOffset + target->scratchBytes > scratch->size ||
+            build.instances.count > target->maxInstances) {
+            error("buildAccelStructs() needs a live target, enough scratch and room for instances");
+            return;
+        }
+        D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_DESC desc = {};
+        desc.DestAccelerationStructureData = target->address;
+        desc.Inputs = accelInputs(*target);
+        desc.ScratchAccelerationStructureData = scratch->address + build.scratchOffset;
+        if (target->maxInstances > 0) {
+            desc.Inputs.NumDescs = static_cast<UINT>(build.instances.count);
+            desc.Inputs.InstanceDescs = writeInstances(build.instances);
+            if (desc.Inputs.InstanceDescs == 0) return;
+        }
+        cmd_->BuildRaytracingAccelerationStructure(&desc, 0, nullptr);
+    }
+    waitForAccelStructs(true);
+}
+
 void D3D12CommandList::barrier(Span<const BufferBarrier> buffers,
                                Span<const TextureBarrier> textures) {
     if (state_ != State::Recording && state_ != State::ComputePass) {

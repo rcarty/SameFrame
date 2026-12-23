@@ -131,6 +131,9 @@ AccessInfo accessInfo(Access access, bool before) {
           VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_READ_BIT |
               VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT,
           VK_IMAGE_LAYOUT_ATTACHMENT_OPTIMAL}},
+        {Access::AccelInput,
+         {VK_PIPELINE_STAGE_2_ACCELERATION_STRUCTURE_BUILD_BIT_KHR, VK_ACCESS_2_SHADER_READ_BIT,
+          VK_IMAGE_LAYOUT_UNDEFINED}},
         {Access::Present,
          {VK_PIPELINE_STAGE_2_NONE, VK_ACCESS_2_NONE, VK_IMAGE_LAYOUT_PRESENT_SRC_KHR}},
     };
@@ -162,6 +165,8 @@ VkDescriptorType toVulkan(BindingType type) {
         case BindingType::Sampler:
         case BindingType::ComparisonSampler:
             return VK_DESCRIPTOR_TYPE_SAMPLER;
+        case BindingType::AccelStruct:
+            return VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR;
     }
     return VK_DESCRIPTOR_TYPE_MAX_ENUM;
 }

@@ -154,6 +154,15 @@ struct D3D12TimestampHeap {
     uint32_t count = 0;
 };
 
+struct D3D12AccelStruct {
+    ID3D12Resource* resource = nullptr;
+    D3D12MA::Allocation* allocation = nullptr;
+    D3D12_GPU_VIRTUAL_ADDRESS address = 0;
+    uint64_t scratchBytes = 0;
+    uint32_t maxInstances = 0;
+    std::vector<D3D12_RAYTRACING_GEOMETRY_DESC> geometry;
+};
+
 struct D3D12Surface {
     IDXGISwapChain3* swapchain = nullptr;
     Format format = Format::Unknown;
@@ -200,6 +209,7 @@ D3D12AccessInfo textureAccess(Access access, bool before);
 D3D12_COMPARISON_FUNC toD3D12(CompareOp op);
 bool isSampler(BindingType type);
 Result hresultToResult(HRESULT result);
+D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_INPUTS accelInputs(const D3D12AccelStruct& accel);
 
 class D3D12Device;
 
@@ -217,6 +227,7 @@ public:
                     uint64_t size) override;
     void copyBufferToTexture(const BufferTextureCopy& copy) override;
     void copyTextureToBuffer(const BufferTextureCopy& copy) override;
+    void buildAccelStructs(Span<const AccelBuild> builds) override;
     void barrier(Span<const BufferBarrier> buffers, Span<const TextureBarrier> textures) override;
     void beginComputePass(const ComputePassDesc& desc) override;
     void endComputePass() override;
@@ -255,6 +266,8 @@ private:
     void beginTimestamps(const PassTimestamps& timestamps);
     void endTimestamps();
     void recordCopy(const BufferTextureCopy& copy, bool toTexture);
+    D3D12_GPU_VIRTUAL_ADDRESS writeInstances(Span<const AccelInstance> instances);
+    void waitForAccelStructs(bool built);
     void resolveTargets();
     bool prepareDraw(const char* call);
 
@@ -290,6 +303,8 @@ public:
     Result createComputePipeline(const ComputePipelineDesc& desc, PipelineHandle* out) override;
     Result createRenderPipeline(const RenderPipelineDesc& desc, PipelineHandle* out) override;
     Result createTimestampHeap(uint32_t count, TimestampHeapHandle* out) override;
+    Result createAccelStruct(const AccelStructDesc& desc, AccelStructHandle* out) override;
+    uint64_t accelScratchBytes(AccelStructHandle handle) const override;
     Result pipelineStatus(PipelineHandle pipeline) override;
     BufferHandle transientBuffer() const override { return transientBuffer_; }
 
@@ -301,6 +316,7 @@ public:
     void destroy(BindGroupHandle handle) override;
     void destroy(PipelineHandle handle) override;
     void destroy(TimestampHeapHandle handle) override;
+    void destroy(AccelStructHandle handle) override;
 
     BindlessIndex bindlessIndex(TextureViewHandle view, bool writable) override;
     BindlessIndex bindlessIndex(SamplerHandle sampler) override;
@@ -347,6 +363,7 @@ public:
     Pool<D3D12Pipeline, PipelineHandle> pipelines;
     Pool<D3D12TimestampHeap, TimestampHeapHandle> timestampHeaps;
     Pool<D3D12Surface, SurfaceHandle> surfaces;
+    Pool<D3D12AccelStruct, AccelStructHandle> accelStructs;
 
 private:
     struct Frame {
@@ -373,6 +390,7 @@ private:
     void listenForMessages();
     void fillCaps(const DXGI_ADAPTER_DESC3& adapter);
     Result allocateBuffer(const BufferDesc& desc, bool cpuWrites, BufferHandle* out);
+    bool addGeometry(const AccelGeometry& item, D3D12AccelStruct* accel) const;
     Result createRootSignature(const PipelineLayout& desc, bool compute, D3D12Pipeline* pipeline);
     Result addPipeline(D3D12Pipeline& pipeline, HRESULT created, const char* name,
                        PipelineHandle* out);

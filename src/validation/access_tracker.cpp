@@ -18,7 +18,7 @@ constexpr AccessName kNames[] = {
     {Access::IndirectRead, "IndirectRead"},   {Access::VertexRead, "VertexRead"},
     {Access::IndexRead, "IndexRead"},         {Access::ComputeRead, "ComputeRead"},
     {Access::ComputeWrite, "ComputeWrite"},   {Access::GraphicsRead, "GraphicsRead"},
-    {Access::GraphicsWrite, "GraphicsWrite"},
+    {Access::GraphicsWrite, "GraphicsWrite"}, {Access::AccelInput, "AccelInput"},
 };
 
 std::string describe(Access access) {

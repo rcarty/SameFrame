@@ -31,6 +31,7 @@ struct PipelineInfo {
 
 using LayoutInfo = std::vector<BindGroupLayoutEntry>;
 using GroupInfo = std::vector<GroupBuffer>;
+using GeometryInfo = std::vector<AccelGeometry>;
 
 // shared, because a list can outlive what it uses
 template <typename HandleType, typename T>
@@ -68,6 +69,7 @@ struct Objects {
     Registry<BindGroupLayoutHandle, LayoutInfo> layouts;
     Registry<BindGroupHandle, GroupInfo> groups;
     Registry<PipelineHandle, PipelineInfo> pipelines;
+    Registry<AccelStructHandle, GeometryInfo> accelStructs;
 };
 
 class ValidationCommandList final : public CommandList {
@@ -100,6 +102,22 @@ public:
     void copyTextureToBuffer(const BufferTextureCopy& copy) override {
         useTextureCopy(copy, Access::CopyWrite, "copyTextureToBuffer()");
         inner_->copyTextureToBuffer(copy);
+    }
+
+    void buildAccelStructs(Span<const AccelBuild> builds) override {
+        scope_ = objects_.nextScope++;
+        for (const AccelBuild& build : builds) {
+            const auto geometry = objects_.accelStructs.find(build.target);
+            if (!geometry) continue;
+            for (const AccelGeometry& item : *geometry) {
+                const uint64_t indexBytes = item.indexType == IndexType::Uint16 ? 2 : 4;
+                use(item.vertices, Access::AccelInput, item.vertexOffset,
+                    uint64_t{item.vertexStride} * item.vertexCount, "buildAccelStructs()");
+                use(item.indices, Access::AccelInput, item.indexOffset,
+                    indexBytes * item.indexCount, "buildAccelStructs()");
+            }
+        }
+        inner_->buildAccelStructs(builds);
     }
 
     void barrier(Span<const BufferBarrier> buffers, Span<const TextureBarrier> textures) override {
@@ -385,6 +403,18 @@ public:
         return inner_->createTimestampHeap(count, out);
     }
 
+    Result createAccelStruct(const AccelStructDesc& desc, AccelStructHandle* out) override {
+        const Result result = inner_->createAccelStruct(desc, out);
+        if (result == Result::Ok) {
+            objects_.accelStructs.add(*out, {desc.geometry.begin(), desc.geometry.end()});
+        }
+        return result;
+    }
+
+    uint64_t accelScratchBytes(AccelStructHandle handle) const override {
+        return inner_->accelScratchBytes(handle);
+    }
+
     Result pipelineStatus(PipelineHandle pipeline) override {
         return inner_->pipelineStatus(pipeline);
     }
@@ -416,6 +446,11 @@ public:
     }
 
     void destroy(TimestampHeapHandle handle) override { inner_->destroy(handle); }
+
+    void destroy(AccelStructHandle handle) override {
+        objects_.accelStructs.remove(handle);
+        inner_->destroy(handle);
+    }
 
     BindlessIndex bindlessIndex(TextureViewHandle view, bool writable) override {
         return inner_->bindlessIndex(view, writable);

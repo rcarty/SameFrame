@@ -42,6 +42,7 @@ using BindGroupHandle = Handle<struct BindGroupTag>;
 using PipelineHandle = Handle<struct PipelineTag>;
 using TimestampHeapHandle = Handle<struct TimestampHeapTag>;
 using SurfaceHandle = Handle<struct SurfaceTag>;
+using AccelStructHandle = Handle<struct AccelStructTag>;
 
 template <typename E>
 struct IsFlags {
@@ -96,7 +97,7 @@ enum class Feature : uint32_t {
     WaveOps = 1u << 2,
     Timestamps = 1u << 3,
     BlockingWait = 1u << 4,
-    RayQuery = 1u << 5,        // no API yet
+    RayQuery = 1u << 5,
     MeshShader = 1u << 6,      // no API yet
     Atomic64MinMax = 1u << 7,  // storage buffers only
 };
@@ -112,6 +113,7 @@ constexpr uint32_t kMaxPushConstantBytes = 64;
 constexpr uint32_t kUniformAlignment = 256;
 constexpr uint32_t kTextureRowAlignment = 256;
 constexpr uint32_t kTextureOffsetAlignment = 512;
+constexpr uint32_t kAccelScratchAlignment = 256;
 
 struct Caps {
     Backend backend = Backend::Vulkan;
@@ -164,6 +166,7 @@ enum class BufferUsage : uint32_t {
     Uniform = 1u << 4,
     Storage = 1u << 5,
     Indirect = 1u << 6,
+    AccelInput = 1u << 7,  // geometry for Device::createAccelStruct()
 };
 template <>
 struct IsFlags<BufferUsage> {
@@ -258,6 +261,7 @@ enum class BindingType : uint8_t {
     StorageTextureReadWrite,
     Sampler,
     ComparisonSampler,
+    AccelStruct,
 };
 
 enum class SampleType : uint8_t { Float, UnfilterableFloat, Uint, Depth };
@@ -286,6 +290,7 @@ struct BindGroupEntry {
     uint64_t size = kRemaining;
     TextureViewHandle texture;
     SamplerHandle sampler;
+    AccelStructHandle accelStruct;  // a top level
 };
 
 struct BindGroupDesc {
@@ -299,6 +304,43 @@ struct BindlessIndex {
     uint64_t value = UINT64_MAX;  // null
 
     constexpr explicit operator bool() const { return value != UINT64_MAX; }
+};
+
+enum class IndexType : uint8_t { Uint16, Uint32 };
+
+// triangles, with an RGB32Float position at the start of each vertex
+struct AccelGeometry {
+    BufferHandle vertices;
+    uint64_t vertexOffset = 0;
+    uint32_t vertexStride = 0;
+    uint32_t vertexCount = 0;
+    BufferHandle indices;
+    uint64_t indexOffset = 0;
+    uint32_t indexCount = 0;
+    IndexType indexType = IndexType::Uint32;
+    bool opaque = true;  // false lets the shader accept or skip each hit
+};
+
+// a bottom level has geometry, and a top level has room for instances of them
+struct AccelStructDesc {
+    const char* name = "";
+    Span<const AccelGeometry> geometry;
+    uint32_t maxInstances = 0;
+};
+
+struct AccelInstance {
+    AccelStructHandle bottomLevel;
+    float worldFromLocal[12] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0};  // rows
+    uint32_t id = 0;                                                  // 24 bits
+    uint8_t mask = 0xff;
+    bool doubleSided = false;  // ignores the ray's culling flags
+};
+
+struct AccelBuild {
+    AccelStructHandle target;
+    Span<const AccelInstance> instances;  // for a top level
+    BufferHandle scratch;                 // BufferUsage::Storage, and not shared within a call
+    uint64_t scratchOffset = 0;           // multiple of kAccelScratchAlignment
 };
 
 struct ShaderCode {
@@ -322,7 +364,6 @@ struct ComputePipelineDesc {
 
 enum class Topology : uint8_t { TriangleList, TriangleStrip, LineList, PointList };
 enum class CullMode : uint8_t { None, Front, Back };
-enum class IndexType : uint8_t { Uint16, Uint32 };
 enum class BlendMode : uint8_t { Opaque, Alpha, PremultipliedAlpha, Additive };
 
 struct VertexAttribute {
@@ -377,6 +418,7 @@ enum class Access : uint32_t {
     DepthRead = 1u << 10,
     DepthWrite = 1u << 11,
     Present = 1u << 12,
+    AccelInput = 1u << 13,
 };
 template <>
 struct IsFlags<Access> {
@@ -483,6 +525,9 @@ public:
     virtual void copyBufferToTexture(const BufferTextureCopy& copy) = 0;
     virtual void copyTextureToBuffer(const BufferTextureCopy& copy) = 0;
 
+    // later builds and shaders wait for these, so only the geometry needs barriers
+    virtual void buildAccelStructs(Span<const AccelBuild> builds) = 0;
+
     // not inside a render pass
     virtual void barrier(Span<const BufferBarrier> buffers,
                          Span<const TextureBarrier> textures) = 0;
@@ -569,6 +614,10 @@ public:
     virtual Result createRenderPipeline(const RenderPipelineDesc& desc, PipelineHandle* out) = 0;
     virtual Result createTimestampHeap(uint32_t count, TimestampHeapHandle* out) = 0;
 
+    // these need Feature::RayQuery, and front faces are counter-clockwise
+    virtual Result createAccelStruct(const AccelStructDesc& desc, AccelStructHandle* out) = 0;
+    virtual uint64_t accelScratchBytes(AccelStructHandle handle) const = 0;
+
     virtual Result pipelineStatus(PipelineHandle pipeline) = 0;
 
     virtual BufferHandle transientBuffer() const = 0;
@@ -581,6 +630,7 @@ public:
     virtual void destroy(BindGroupHandle handle) = 0;
     virtual void destroy(PipelineHandle handle) = 0;
     virtual void destroy(TimestampHeapHandle handle) = 0;
+    virtual void destroy(AccelStructHandle handle) = 0;
 
     // the same index each time, until the resource is destroyed
     // validation can't see what a shader reaches this way, so take care with barriers

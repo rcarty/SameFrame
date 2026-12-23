@@ -1,4 +1,6 @@
 #include <algorithm>
+#include <cstring>
+#include <vector>
 
 #include "vulkan/vulkan_internal.h"
 
@@ -137,6 +139,101 @@ void VulkanCommandList::copyBufferToTexture(const BufferTextureCopy& copy) {
 
 void VulkanCommandList::copyTextureToBuffer(const BufferTextureCopy& copy) {
     recordCopy(copy, false);
+}
+
+// 0 after an error
+VkDeviceAddress VulkanCommandList::writeInstances(Span<const AccelInstance> instances) {
+    // an empty scene still needs a real address
+    const TransientAlloc memory = allocTransient(
+        std::max<uint64_t>(instances.count, 1) * sizeof(VkAccelerationStructureInstanceKHR),
+        kUniformAlignment);
+    if (!memory.cpu) {
+        error("buildAccelStructs() ran out of transient memory");
+        return 0;
+    }
+    auto* out = static_cast<VkAccelerationStructureInstanceKHR*>(memory.cpu);
+    for (const AccelInstance& item : instances) {
+        const VulkanAccelStruct* bottom = device_.accelStructs.get(item.bottomLevel);
+        if (!bottom || bottom->maxInstances > 0) {
+            error("buildAccelStructs() got an instance without a live bottom level");
+            return 0;
+        }
+        VkAccelerationStructureInstanceKHR native = {};
+        std::memcpy(&native.transform, item.worldFromLocal, sizeof(native.transform));
+        native.instanceCustomIndex = item.id & 0xffffff;
+        native.mask = item.mask;
+        // the default is clockwise, but as seen in left-handed space, so it's what we want
+        native.flags =
+            item.doubleSided ? VK_GEOMETRY_INSTANCE_TRIANGLE_FACING_CULL_DISABLE_BIT_KHR : 0;
+        native.accelerationStructureReference = bottom->address;
+        std::memcpy(out++, &native, sizeof(native));
+    }
+    return device_.address(device_.buffers.get(memory.buffer)->buffer) + memory.offset;
+}
+
+// builds wait for earlier builds and rays, and everything later waits for the builds
+void VulkanCommandList::waitForAccelStructs(bool built) {
+    constexpr VkPipelineStageFlags2 kBuild =
+        VK_PIPELINE_STAGE_2_ACCELERATION_STRUCTURE_BUILD_BIT_KHR;
+    constexpr VkPipelineStageFlags2 kShaders = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT |
+                                               VK_PIPELINE_STAGE_2_VERTEX_SHADER_BIT |
+                                               VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT;
+    constexpr VkAccessFlags2 kRead = VK_ACCESS_2_ACCELERATION_STRUCTURE_READ_BIT_KHR;
+    constexpr VkAccessFlags2 kWrite = VK_ACCESS_2_ACCELERATION_STRUCTURE_WRITE_BIT_KHR;
+    VkMemoryBarrier2 memory = {};
+    memory.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER_2;
+    memory.srcStageMask = built ? kBuild : kBuild | kShaders;
+    memory.srcAccessMask = kWrite;
+    memory.dstStageMask = built ? kBuild | kShaders : kBuild;
+    memory.dstAccessMask = built ? kRead : kRead | kWrite;
+    VkDependencyInfo info = {};
+    info.sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO;
+    info.memoryBarrierCount = 1;
+    info.pMemoryBarriers = &memory;
+    device_.vk.vkCmdPipelineBarrier2(cmd_, &info);
+}
+
+void VulkanCommandList::buildAccelStructs(Span<const AccelBuild> builds) {
+    if (!require(State::Recording, "buildAccelStructs()") || builds.count == 0) return;
+    // copies, as the instances are only known now
+    std::vector<VulkanAccelStruct> targets;
+    std::vector<VkAccelerationStructureBuildGeometryInfoKHR> infos;
+    std::vector<const VkAccelerationStructureBuildRangeInfoKHR*> ranges;
+    targets.reserve(builds.count);
+    for (const AccelBuild& build : builds) {
+        const VulkanAccelStruct* found = device_.accelStructs.get(build.target);
+        const VulkanBuffer* scratch = device_.buffers.get(build.scratch);
+        if (!found || !scratch || build.scratchOffset % kAccelScratchAlignment != 0 ||
+            build.scratchOffset + found->scratchBytes > scratch->size ||
+            build.instances.count > found->maxInstances) {
+            error("buildAccelStructs() needs a live target, enough scratch and room for instances");
+            return;
+        }
+        VulkanAccelStruct& target = targets.emplace_back(*found);
+        const bool top = target.maxInstances > 0;
+        if (top) {
+            target.ranges[0].primitiveCount = static_cast<uint32_t>(build.instances.count);
+            const VkDeviceAddress instances = writeInstances(build.instances);
+            if (instances == 0) return;
+            target.geometry[0].geometry.instances.data.deviceAddress = instances;
+        }
+        VkAccelerationStructureBuildGeometryInfoKHR info = {};
+        info.sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_BUILD_GEOMETRY_INFO_KHR;
+        info.type = top ? VK_ACCELERATION_STRUCTURE_TYPE_TOP_LEVEL_KHR
+                        : VK_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL_KHR;
+        info.flags = VK_BUILD_ACCELERATION_STRUCTURE_PREFER_FAST_TRACE_BIT_KHR;
+        info.mode = VK_BUILD_ACCELERATION_STRUCTURE_MODE_BUILD_KHR;
+        info.dstAccelerationStructure = target.native;
+        info.geometryCount = static_cast<uint32_t>(target.geometry.size());
+        info.pGeometries = target.geometry.data();
+        info.scratchData.deviceAddress = device_.address(scratch->buffer) + build.scratchOffset;
+        infos.push_back(info);
+        ranges.push_back(target.ranges.data());
+    }
+    waitForAccelStructs(false);
+    device_.vk.vkCmdBuildAccelerationStructuresKHR(cmd_, static_cast<uint32_t>(infos.size()),
+                                                   infos.data(), ranges.data());
+    waitForAccelStructs(true);
 }
 
 void VulkanCommandList::barrier(Span<const BufferBarrier> buffers,

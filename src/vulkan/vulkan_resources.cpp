@@ -33,6 +33,18 @@ VkBufferUsageFlags bufferUsage(BufferUsage usage) {
     return flags;
 }
 
+// what builds read, and the scratch memory they use
+VkBufferUsageFlags accelUsage(BufferUsage usage) {
+    VkBufferUsageFlags flags = 0;
+    if (hasAny(usage, BufferUsage::AccelInput)) {
+        flags |= VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT_KHR;
+    }
+    if (hasAny(usage, BufferUsage::AccelInput | BufferUsage::Storage)) {
+        flags |= VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT;
+    }
+    return flags;
+}
+
 VkImageUsageFlags imageUsage(TextureUsage usage, Format format) {
     VkImageUsageFlags flags = 0;
     if (hasAny(usage, TextureUsage::CopySrc)) flags |= VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
@@ -123,6 +135,7 @@ Result VulkanDevice::allocateBuffer(const BufferDesc& desc, bool cpuWrites, Buff
     info.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;
     info.size = desc.size;
     info.usage = bufferUsage(desc.usage);
+    if (hasAny(caps_.features, Feature::RayQuery)) info.usage |= accelUsage(desc.usage);
     if (info.size == 0 || info.usage == 0) {
         log(LogLevel::Error, "buffer \"%s\" needs a size and a usage", desc.name);
         return Result::InvalidArgument;
@@ -140,9 +153,10 @@ Result VulkanDevice::allocateBuffer(const BufferDesc& desc, bool cpuWrites, Buff
 
     VulkanBuffer buffer;
     VmaAllocationInfo allocated = {};
-    const Result result = check(
-        vmaCreateBuffer(allocator_, &info, &memory, &buffer.buffer, &buffer.allocation, &allocated),
-        "vmaCreateBuffer");
+    const Result result =
+        check(vmaCreateBufferWithAlignment(allocator_, &info, &memory, kAccelScratchAlignment,
+                                           &buffer.buffer, &buffer.allocation, &allocated),
+              "vmaCreateBufferWithAlignment");
     if (result != Result::Ok) return result;
     buffer.mapped = allocated.pMappedData;
     buffer.size = desc.size;
@@ -261,6 +275,10 @@ Result VulkanDevice::createBindGroupLayout(const BindGroupLayoutDesc& desc,
     std::vector<VkDescriptorSetLayoutBinding> bindings;
     VulkanBindGroupLayout layout;
     for (const BindGroupLayoutEntry& entry : desc.entries) {
+        if (entry.type == BindingType::AccelStruct && !hasAny(caps_.features, Feature::RayQuery)) {
+            log(LogLevel::Error, "bind group layout \"%s\" needs Feature::RayQuery", desc.name);
+            return Result::Unsupported;
+        }
         VkDescriptorSetLayoutBinding binding = {};
         binding.binding = entry.slot;
         binding.descriptorType = sameframe::toVulkan(entry.type);
@@ -300,6 +318,7 @@ Result VulkanDevice::createBindGroup(const BindGroupDesc& desc, BindGroupHandle*
     std::vector<VkWriteDescriptorSet> writes;
     std::vector<VkDescriptorBufferInfo> bufferInfos(desc.entries.count);
     std::vector<VkDescriptorImageInfo> imageInfos(desc.entries.count);
+    std::vector<VkWriteDescriptorSetAccelerationStructureKHR> accelInfos(desc.entries.count);
     VulkanBindGroup group;
     for (size_t i = 0; i < desc.entries.count; ++i) {
         const BindGroupEntry& entry = desc.entries[i];
@@ -308,6 +327,7 @@ Result VulkanDevice::createBindGroup(const BindGroupDesc& desc, BindGroupHandle*
         const VulkanBuffer* buffer = buffers.get(entry.buffer);
         const VulkanTextureView* view = views.get(entry.texture);
         const VulkanSampler* sampler = samplers.get(entry.sampler);
+        const VulkanAccelStruct* accel = accelStructs.get(entry.accelStruct);
 
         VkWriteDescriptorSet write = {};
         write.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
@@ -350,6 +370,15 @@ Result VulkanDevice::createBindGroup(const BindGroupDesc& desc, BindGroupHandle*
                     imageInfos[i].sampler = sampler->sampler;
                     write.pImageInfo = &imageInfos[i];
                     break;
+                case BindingType::AccelStruct:
+                    valid = accel && accel->maxInstances > 0;
+                    if (!valid) break;
+                    accelInfos[i].sType =
+                        VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET_ACCELERATION_STRUCTURE_KHR;
+                    accelInfos[i].accelerationStructureCount = 1;
+                    accelInfos[i].pAccelerationStructures = &accel->native;
+                    write.pNext = &accelInfos[i];
+                    break;
             }
         }
         if (!valid) {
@@ -380,12 +409,15 @@ Result VulkanDevice::createBindGroup(const BindGroupDesc& desc, BindGroupHandle*
                 {VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, kSetsPerPool * 4},
                 {VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, kSetsPerPool},
                 {VK_DESCRIPTOR_TYPE_SAMPLER, kSetsPerPool},
+                // last, so it can be left off
+                {VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR, kSetsPerPool},
             };
+            const uint32_t unused = hasAny(caps_.features, Feature::RayQuery) ? 0 : 1;
             VkDescriptorPoolCreateInfo poolInfo = {};
             poolInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO;
             poolInfo.flags = VK_DESCRIPTOR_POOL_CREATE_FREE_DESCRIPTOR_SET_BIT;
             poolInfo.maxSets = kSetsPerPool;
-            poolInfo.poolSizeCount = static_cast<uint32_t>(std::size(kSizes));
+            poolInfo.poolSizeCount = static_cast<uint32_t>(std::size(kSizes)) - unused;
             poolInfo.pPoolSizes = kSizes;
             VkDescriptorPool pool = VK_NULL_HANDLE;
             Result result = check(vk.vkCreateDescriptorPool(device, &poolInfo, nullptr, &pool),
@@ -642,6 +674,122 @@ Result VulkanDevice::createTimestampHeap(uint32_t count, TimestampHeapHandle* ou
     return Result::OutOfMemory;
 }
 
+VkDeviceAddress VulkanDevice::address(VkBuffer buffer) const {
+    VkBufferDeviceAddressInfo info = {};
+    info.sType = VK_STRUCTURE_TYPE_BUFFER_DEVICE_ADDRESS_INFO;
+    info.buffer = buffer;
+    return vk.vkGetBufferDeviceAddress(device, &info);
+}
+
+bool VulkanDevice::addGeometry(const AccelGeometry& item, VulkanAccelStruct* accel,
+                               std::vector<uint32_t>* counts) const {
+    const VulkanBuffer* vertices = buffers.get(item.vertices);
+    const VulkanBuffer* indices = buffers.get(item.indices);
+    if (!vertices || !indices || item.vertexCount == 0 || item.indexCount == 0) return false;
+    VkAccelerationStructureGeometryKHR geometry = {};
+    geometry.sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_KHR;
+    geometry.geometryType = VK_GEOMETRY_TYPE_TRIANGLES_KHR;
+    geometry.flags = item.opaque ? VK_GEOMETRY_OPAQUE_BIT_KHR : 0;
+    VkAccelerationStructureGeometryTrianglesDataKHR& triangles = geometry.geometry.triangles;
+    triangles = {};
+    triangles.sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_TRIANGLES_DATA_KHR;
+    triangles.vertexFormat = VK_FORMAT_R32G32B32_SFLOAT;
+    triangles.vertexData.deviceAddress = address(vertices->buffer) + item.vertexOffset;
+    triangles.vertexStride = item.vertexStride;
+    triangles.maxVertex = item.vertexCount - 1;
+    triangles.indexType =
+        item.indexType == IndexType::Uint16 ? VK_INDEX_TYPE_UINT16 : VK_INDEX_TYPE_UINT32;
+    triangles.indexData.deviceAddress = address(indices->buffer) + item.indexOffset;
+    accel->geometry.push_back(geometry);
+    VkAccelerationStructureBuildRangeInfoKHR range = {};
+    range.primitiveCount = item.indexCount / 3;
+    accel->ranges.push_back(range);
+    counts->push_back(range.primitiveCount);
+    return true;
+}
+
+Result VulkanDevice::createAccelStruct(const AccelStructDesc& desc, AccelStructHandle* out) {
+    *out = {};
+    if (!hasAny(caps_.features, Feature::RayQuery)) {
+        log(LogLevel::Error, "createAccelStruct() needs Feature::RayQuery");
+        return Result::Unsupported;
+    }
+    VulkanAccelStruct accel;
+    accel.maxInstances = desc.maxInstances;
+    std::vector<uint32_t> counts;
+    bool valid = (desc.geometry.count > 0) != (desc.maxInstances > 0);
+    for (const AccelGeometry& item : desc.geometry) {
+        valid = valid && addGeometry(item, &accel, &counts);
+    }
+    if (!valid) {
+        log(LogLevel::Error, "acceleration structure \"%s\" needs either geometry or instances",
+            desc.name);
+        return Result::InvalidArgument;
+    }
+    const bool top = desc.maxInstances > 0;
+    if (top) {
+        VkAccelerationStructureGeometryKHR geometry = {};
+        geometry.sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_KHR;
+        geometry.geometryType = VK_GEOMETRY_TYPE_INSTANCES_KHR;
+        geometry.geometry.instances.sType =
+            VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_INSTANCES_DATA_KHR;
+        accel.geometry.push_back(geometry);
+        accel.ranges.emplace_back();
+        counts.push_back(desc.maxInstances);
+    }
+
+    VkAccelerationStructureBuildGeometryInfoKHR build = {};
+    build.sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_BUILD_GEOMETRY_INFO_KHR;
+    build.type = top ? VK_ACCELERATION_STRUCTURE_TYPE_TOP_LEVEL_KHR
+                     : VK_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL_KHR;
+    build.flags = VK_BUILD_ACCELERATION_STRUCTURE_PREFER_FAST_TRACE_BIT_KHR;
+    build.geometryCount = size32(accel.geometry);
+    build.pGeometries = accel.geometry.data();
+    VkAccelerationStructureBuildSizesInfoKHR sizes = {};
+    sizes.sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_BUILD_SIZES_INFO_KHR;
+    vk.vkGetAccelerationStructureBuildSizesKHR(
+        device, VK_ACCELERATION_STRUCTURE_BUILD_TYPE_DEVICE_KHR, &build, counts.data(), &sizes);
+    accel.scratchBytes = sizes.buildScratchSize;
+
+    VkBufferCreateInfo bufferInfo = {};
+    bufferInfo.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;
+    bufferInfo.size = sizes.accelerationStructureSize;
+    bufferInfo.usage = VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_STORAGE_BIT_KHR |
+                       VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT;
+    VmaAllocationCreateInfo memory = {};
+    memory.usage = VMA_MEMORY_USAGE_AUTO;
+    Result result = check(vmaCreateBuffer(allocator_, &bufferInfo, &memory, &accel.buffer,
+                                          &accel.allocation, nullptr),
+                          "vmaCreateBuffer");
+    if (result != Result::Ok) return result;
+    VkAccelerationStructureCreateInfoKHR info = {};
+    info.sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_CREATE_INFO_KHR;
+    info.buffer = accel.buffer;
+    info.size = sizes.accelerationStructureSize;
+    info.type = build.type;
+    result = check(vk.vkCreateAccelerationStructureKHR(device, &info, nullptr, &accel.native),
+                   "vkCreateAccelerationStructureKHR");
+    if (result == Result::Ok) {
+        VkAccelerationStructureDeviceAddressInfoKHR addressInfo = {};
+        addressInfo.sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_DEVICE_ADDRESS_INFO_KHR;
+        addressInfo.accelerationStructure = accel.native;
+        accel.address = vk.vkGetAccelerationStructureDeviceAddressKHR(device, &addressInfo);
+        setName(VK_OBJECT_TYPE_ACCELERATION_STRUCTURE_KHR, reinterpret_cast<uint64_t>(accel.native),
+                desc.name);
+        *out = accelStructs.add(accel);
+        if (*out) return Result::Ok;
+        result = Result::OutOfMemory;
+        vk.vkDestroyAccelerationStructureKHR(device, accel.native, nullptr);
+    }
+    vmaDestroyBuffer(allocator_, accel.buffer, accel.allocation);
+    return result;
+}
+
+uint64_t VulkanDevice::accelScratchBytes(AccelStructHandle handle) const {
+    const VulkanAccelStruct* accel = accelStructs.get(handle);
+    return accel ? accel->scratchBytes : 0;
+}
+
 Result VulkanDevice::pipelineStatus(PipelineHandle pipeline) {
     return pipelines.get(pipeline) ? Result::Ok : Result::InvalidArgument;
 }
@@ -701,6 +849,14 @@ void VulkanDevice::destroy(TimestampHeapHandle handle) {
     VulkanTimestampHeap item;
     if (timestampHeaps.remove(handle, &item)) {
         frames_[frameSlot_].garbage.queryPools.push_back(item.pool);
+    }
+}
+
+void VulkanDevice::destroy(AccelStructHandle handle) {
+    const std::lock_guard<std::mutex> lock(garbageMutex_);
+    VulkanAccelStruct item;
+    if (accelStructs.remove(handle, &item)) {
+        frames_[frameSlot_].garbage.accelStructs.push_back(item);
     }
 }
 

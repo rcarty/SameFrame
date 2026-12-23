@@ -76,6 +76,7 @@ D3D12_DESCRIPTOR_RANGE_TYPE rangeType(BindingType type) {
             return D3D12_DESCRIPTOR_RANGE_TYPE_CBV;
         case BindingType::StorageBufferRead:
         case BindingType::SampledTexture:
+        case BindingType::AccelStruct:
             return D3D12_DESCRIPTOR_RANGE_TYPE_SRV;
         case BindingType::StorageBufferReadWrite:
         case BindingType::StorageTextureWrite:
@@ -293,9 +294,14 @@ Result D3D12Device::createSampler(const SamplerDesc& desc, SamplerHandle* out) {
 
 Result D3D12Device::createBindGroupLayout(const BindGroupLayoutDesc& desc,
                                           BindGroupLayoutHandle* out) {
+    *out = {};
     D3D12BindGroupLayout layout;
     layout.space = desc.nativeSpace;
     for (const BindGroupLayoutEntry& entry : desc.entries) {
+        if (entry.type == BindingType::AccelStruct && !hasAny(caps_.features, Feature::RayQuery)) {
+            log(LogLevel::Error, "bind group layout \"%s\" needs Feature::RayQuery", desc.name);
+            return Result::Unsupported;
+        }
         layout.entries.push_back(entry);
         if (entry.type == BindingType::UniformBufferDynamic) {
             ++layout.dynamicCount;
@@ -370,6 +376,16 @@ bool D3D12Device::writeDescriptor(const BindGroupLayoutEntry& slot, const BindGr
         const D3D12Sampler* sampler = samplers.get(entry.sampler);
         if (sampler) device->CreateSampler(&sampler->desc, target);
         return sampler != nullptr;
+    }
+    if (slot.type == BindingType::AccelStruct) {
+        const D3D12AccelStruct* accel = accelStructs.get(entry.accelStruct);
+        if (!accel || accel->maxInstances == 0) return false;
+        D3D12_SHADER_RESOURCE_VIEW_DESC info = {};
+        info.ViewDimension = D3D12_SRV_DIMENSION_RAYTRACING_ACCELERATION_STRUCTURE;
+        info.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
+        info.RaytracingAccelerationStructure.Location = accel->address;
+        device->CreateShaderResourceView(nullptr, &info, target);
+        return true;
     }
     const bool writable = rangeType(slot.type) == D3D12_DESCRIPTOR_RANGE_TYPE_UAV;
     const bool isBuffer = slot.type == BindingType::UniformBuffer ||
@@ -703,6 +719,76 @@ Result D3D12Device::createTimestampHeap(uint32_t count, TimestampHeapHandle* out
     return result;
 }
 
+bool D3D12Device::addGeometry(const AccelGeometry& item, D3D12AccelStruct* accel) const {
+    const D3D12Buffer* vertices = buffers.get(item.vertices);
+    const D3D12Buffer* indices = buffers.get(item.indices);
+    if (!vertices || !indices || item.vertexCount == 0 || item.indexCount == 0) return false;
+    D3D12_RAYTRACING_GEOMETRY_DESC geometry = {};
+    geometry.Type = D3D12_RAYTRACING_GEOMETRY_TYPE_TRIANGLES;
+    geometry.Flags =
+        item.opaque ? D3D12_RAYTRACING_GEOMETRY_FLAG_OPAQUE : D3D12_RAYTRACING_GEOMETRY_FLAG_NONE;
+    geometry.Triangles.VertexFormat = DXGI_FORMAT_R32G32B32_FLOAT;
+    geometry.Triangles.VertexCount = item.vertexCount;
+    geometry.Triangles.VertexBuffer = {vertices->address + item.vertexOffset, item.vertexStride};
+    geometry.Triangles.IndexFormat =
+        item.indexType == IndexType::Uint16 ? DXGI_FORMAT_R16_UINT : DXGI_FORMAT_R32_UINT;
+    geometry.Triangles.IndexCount = item.indexCount / 3 * 3;
+    geometry.Triangles.IndexBuffer = indices->address + item.indexOffset;
+    accel->geometry.push_back(geometry);
+    return true;
+}
+
+Result D3D12Device::createAccelStruct(const AccelStructDesc& desc, AccelStructHandle* out) {
+    *out = {};
+    if (!hasAny(caps_.features, Feature::RayQuery)) {
+        log(LogLevel::Error, "createAccelStruct() needs Feature::RayQuery");
+        return Result::Unsupported;
+    }
+    D3D12AccelStruct accel;
+    accel.maxInstances = desc.maxInstances;
+    bool valid = (desc.geometry.count > 0) != (desc.maxInstances > 0);
+    for (const AccelGeometry& item : desc.geometry) valid = valid && addGeometry(item, &accel);
+    if (!valid) {
+        log(LogLevel::Error, "acceleration structure \"%s\" needs either geometry or instances",
+            desc.name);
+        return Result::InvalidArgument;
+    }
+    const D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_INPUTS inputs = accelInputs(accel);
+    D3D12_RAYTRACING_ACCELERATION_STRUCTURE_PREBUILD_INFO sizes = {};
+    device->GetRaytracingAccelerationStructurePrebuildInfo(&inputs, &sizes);
+    accel.scratchBytes = sizes.ScratchDataSizeInBytes;
+
+    D3D12_RESOURCE_DESC1 info = {};
+    info.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
+    info.Width = sizes.ResultDataMaxSizeInBytes;
+    info.Height = 1;
+    info.DepthOrArraySize = 1;
+    info.MipLevels = 1;
+    info.SampleDesc.Count = 1;
+    info.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+    info.Flags = D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS |
+                 D3D12_RESOURCE_FLAG_RAYTRACING_ACCELERATION_STRUCTURE;
+    D3D12MA::ALLOCATION_DESC memory = {};
+    memory.HeapType = D3D12_HEAP_TYPE_DEFAULT;
+    const Result result = check(
+        allocator_->CreateResource3(&memory, &info, D3D12_BARRIER_LAYOUT_UNDEFINED, nullptr, 0,
+                                    nullptr, &accel.allocation, IID_PPV_ARGS(&accel.resource)),
+        "acceleration structure creation");
+    if (result != Result::Ok) return result;
+    accel.address = accel.resource->GetGPUVirtualAddress();
+    setD3D12Name(accel.resource, desc.name);
+    *out = accelStructs.add(accel);
+    if (*out) return Result::Ok;
+    accel.resource->Release();
+    accel.allocation->Release();
+    return Result::OutOfMemory;
+}
+
+uint64_t D3D12Device::accelScratchBytes(AccelStructHandle handle) const {
+    const D3D12AccelStruct* accel = accelStructs.get(handle);
+    return accel ? accel->scratchBytes : 0;
+}
+
 Result D3D12Device::pipelineStatus(PipelineHandle pipeline) {
     return pipelines.get(pipeline) ? Result::Ok : Result::InvalidArgument;
 }
@@ -770,6 +856,14 @@ void D3D12Device::destroy(TimestampHeapHandle handle) {
     if (!timestampHeaps.remove(handle, &item)) return;
     frames_[frameSlot_].garbage.add(item.queries);
     frames_[frameSlot_].garbage.add(item.results);
+    frames_[frameSlot_].garbage.add(item.allocation);
+}
+
+void D3D12Device::destroy(AccelStructHandle handle) {
+    const std::lock_guard<std::mutex> lock(garbageMutex_);
+    D3D12AccelStruct item;
+    if (!accelStructs.remove(handle, &item)) return;
+    frames_[frameSlot_].garbage.add(item.resource);
     frames_[frameSlot_].garbage.add(item.allocation);
 }
 

@@ -61,7 +61,8 @@ D3D12Device::D3D12Device()
       groups(16384),
       pipelines(4096),
       timestampHeaps(256),
-      surfaces(16) {}
+      surfaces(16),
+      accelStructs(16384) {}
 
 void D3D12Device::log(LogLevel level, const char* format, ...) {
     if (!log_) return;
@@ -109,7 +110,8 @@ Result D3D12Device::init(const DeviceDesc& desc) {
     transient.name = "transient";
     transient.size = transientPerFrame_ * kFramesInFlight;
     transient.usage = BufferUsage::CopySrc | BufferUsage::Uniform | BufferUsage::Vertex |
-                      BufferUsage::Index | BufferUsage::Storage | BufferUsage::Indirect;
+                      BufferUsage::Index | BufferUsage::Storage | BufferUsage::Indirect |
+                      BufferUsage::AccelInput;
     result = allocateBuffer(transient, true, &transientBuffer_);
     if (result != Result::Ok) return result;
     transientMapped_ = static_cast<char*>(buffers.get(transientBuffer_)->mapped);
@@ -263,9 +265,11 @@ void D3D12Device::fillCaps(const DXGI_ADAPTER_DESC3& adapter) {
 
     D3D12_FEATURE_DATA_D3D12_OPTIONS options = {};
     D3D12_FEATURE_DATA_D3D12_OPTIONS1 waves = {};
+    D3D12_FEATURE_DATA_D3D12_OPTIONS5 rays = {};
     D3D12_FEATURE_DATA_D3D12_OPTIONS11 atomics = {};
     readFeature(device.Get(), D3D12_FEATURE_D3D12_OPTIONS, &options);
     readFeature(device.Get(), D3D12_FEATURE_D3D12_OPTIONS1, &waves);
+    readFeature(device.Get(), D3D12_FEATURE_D3D12_OPTIONS5, &rays);
     readFeature(device.Get(), D3D12_FEATURE_D3D12_OPTIONS11, &atomics);
     const bool wholeHeap = options.ResourceBindingTier >= D3D12_RESOURCE_BINDING_TIER_3;
     caps_.maxStorageBuffersPerStage =
@@ -279,6 +283,9 @@ void D3D12Device::fillCaps(const DXGI_ADAPTER_DESC3& adapter) {
     }
     if (waves.Int64ShaderOps && atomics.AtomicInt64OnDescriptorHeapResourceSupported) {
         caps_.features = caps_.features | Feature::Atomic64MinMax;
+    }
+    if (rays.RaytracingTier >= D3D12_RAYTRACING_TIER_1_1) {
+        caps_.features = caps_.features | Feature::RayQuery;
     }
 }
 
@@ -311,6 +318,11 @@ void D3D12Device::shutdown() {
         timestampHeaps.forEach([&](D3D12TimestampHeap& item) {
             rest.add(item.queries);
             rest.add(item.results);
+            rest.add(item.allocation);
+            ++leaks;
+        });
+        accelStructs.forEach([&](D3D12AccelStruct& item) {
+            rest.add(item.resource);
             rest.add(item.allocation);
             ++leaks;
         });

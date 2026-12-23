@@ -81,6 +81,17 @@ struct VulkanTimestampHeap {
     uint32_t count = 0;
 };
 
+struct VulkanAccelStruct {
+    VkAccelerationStructureKHR native = VK_NULL_HANDLE;
+    VkBuffer buffer = VK_NULL_HANDLE;
+    VmaAllocation allocation = nullptr;
+    VkDeviceAddress address = 0;
+    uint64_t scratchBytes = 0;
+    uint32_t maxInstances = 0;
+    std::vector<VkAccelerationStructureGeometryKHR> geometry;
+    std::vector<VkAccelerationStructureBuildRangeInfoKHR> ranges;
+};
+
 struct VulkanSurface {
     VkSurfaceKHR surface = VK_NULL_HANDLE;
     VkSwapchainKHR swapchain = VK_NULL_HANDLE;
@@ -108,6 +119,7 @@ struct Garbage {
     std::vector<VulkanBindGroup> groups;
     std::vector<VulkanPipeline> pipelines;
     std::vector<VkQueryPool> queryPools;
+    std::vector<VulkanAccelStruct> accelStructs;
     std::vector<BindlessSlot> bindless;
 
     void add(BindlessKind kind, uint32_t index) {
@@ -149,6 +161,7 @@ public:
                     uint64_t size) override;
     void copyBufferToTexture(const BufferTextureCopy& copy) override;
     void copyTextureToBuffer(const BufferTextureCopy& copy) override;
+    void buildAccelStructs(Span<const AccelBuild> builds) override;
     void barrier(Span<const BufferBarrier> buffers, Span<const TextureBarrier> textures) override;
     void beginComputePass(const ComputePassDesc& desc) override;
     void endComputePass() override;
@@ -182,6 +195,8 @@ private:
     void beginTimestamps(const PassTimestamps& timestamps);
     void endTimestamps();
     void recordCopy(const BufferTextureCopy& copy, bool toTexture);
+    VkDeviceAddress writeInstances(Span<const AccelInstance> instances);
+    void waitForAccelStructs(bool built);
 
     VulkanDevice& device_;
     VkCommandPool pool_ = VK_NULL_HANDLE;
@@ -212,6 +227,8 @@ public:
     Result createComputePipeline(const ComputePipelineDesc& desc, PipelineHandle* out) override;
     Result createRenderPipeline(const RenderPipelineDesc& desc, PipelineHandle* out) override;
     Result createTimestampHeap(uint32_t count, TimestampHeapHandle* out) override;
+    Result createAccelStruct(const AccelStructDesc& desc, AccelStructHandle* out) override;
+    uint64_t accelScratchBytes(AccelStructHandle handle) const override;
     Result pipelineStatus(PipelineHandle pipeline) override;
     BufferHandle transientBuffer() const override { return transientBuffer_; }
 
@@ -223,6 +240,7 @@ public:
     void destroy(BindGroupHandle handle) override;
     void destroy(PipelineHandle handle) override;
     void destroy(TimestampHeapHandle handle) override;
+    void destroy(AccelStructHandle handle) override;
 
     BindlessIndex bindlessIndex(TextureViewHandle view, bool writable) override;
     BindlessIndex bindlessIndex(SamplerHandle sampler) override;
@@ -253,6 +271,7 @@ public:
     void setName(VkObjectType type, uint64_t object, const char* name);
     TransientAlloc allocTransient(uint64_t size, uint32_t alignment);
     VkDescriptorSet bindlessSet() const { return bindlessSet_; }
+    VkDeviceAddress address(VkBuffer buffer) const;
 
     VkDevice device = VK_NULL_HANDLE;
     VolkDeviceTable vk = {};
@@ -268,6 +287,7 @@ public:
     Pool<VulkanPipeline, PipelineHandle> pipelines;
     Pool<VulkanTimestampHeap, TimestampHeapHandle> timestampHeaps;
     Pool<VulkanSurface, SurfaceHandle> surfaces;
+    Pool<VulkanAccelStruct, AccelStructHandle> accelStructs;
 
 private:
     struct Frame {
@@ -300,6 +320,8 @@ private:
     BindlessIndex addBindless(BindlessKind kind, const VkDescriptorBufferInfo* buffer,
                               const VkDescriptorImageInfo* image);
     Result allocateBuffer(const BufferDesc& desc, bool cpuWrites, BufferHandle* out);
+    bool addGeometry(const AccelGeometry& item, VulkanAccelStruct* accel,
+                     std::vector<uint32_t>* counts) const;
     Result createPipelineLayout(const PipelineLayout& desc, VkShaderStageFlags stages,
                                 VkPipelineLayout* out);
     Result createShaderModule(const ShaderCode& shader, VkShaderModule* out);

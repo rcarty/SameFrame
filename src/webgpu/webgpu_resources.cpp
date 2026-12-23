@@ -133,6 +133,8 @@ WGPUBindGroupLayoutEntry layoutEntry(const BindGroupLayoutEntry& entry) {
         case BindingType::ComparisonSampler:
             native.sampler.type = WGPUSamplerBindingType_Comparison;
             break;
+        case BindingType::AccelStruct:
+            break;
     }
     return native;
 }
@@ -261,6 +263,10 @@ Result WebgpuDevice::createBindGroupLayout(const BindGroupLayoutDesc& desc,
     std::vector<WGPUBindGroupLayoutEntry> entries;
     WebgpuBindGroupLayout layout;
     for (const BindGroupLayoutEntry& entry : desc.entries) {
+        if (entry.type == BindingType::AccelStruct) {
+            log(LogLevel::Error, "bind group layout \"%s\" needs Feature::RayQuery", desc.name);
+            return Result::Unsupported;
+        }
         entries.push_back(layoutEntry(entry));
         layout.entries.push_back(entry);
     }
@@ -320,6 +326,9 @@ Result WebgpuDevice::createBindGroup(const BindGroupDesc& desc, BindGroupHandle*
                 case BindingType::ComparisonSampler:
                     valid = sampler != nullptr;
                     if (valid) native.sampler = sampler->sampler;
+                    break;
+                case BindingType::AccelStruct:
+                    valid = false;
                     break;
             }
         }
@@ -632,6 +641,12 @@ void WebgpuDevice::destroy(TimestampHeapHandle handle) {
     if (!timestampHeaps.remove(handle, &item)) return;
     wgpuQuerySetRelease(item.set);
     wgpuBufferRelease(item.resolve);
+}
+
+Result WebgpuDevice::createAccelStruct(const AccelStructDesc& /*desc*/, AccelStructHandle* out) {
+    *out = {};
+    log(LogLevel::Error, "WebGPU has no ray tracing");
+    return Result::Unsupported;
 }
 
 BindlessIndex WebgpuDevice::bindlessIndex(TextureViewHandle /*view*/, bool /*writable*/) {

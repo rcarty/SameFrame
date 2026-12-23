@@ -116,6 +116,9 @@ constexpr Row kRows[] = {
     {Access::DepthWrite,
      {D3D12_BARRIER_SYNC_DEPTH_STENCIL, D3D12_BARRIER_ACCESS_DEPTH_STENCIL_WRITE,
       D3D12_BARRIER_LAYOUT_DEPTH_STENCIL_WRITE}},
+    {Access::AccelInput,
+     {D3D12_BARRIER_SYNC_BUILD_RAYTRACING_ACCELERATION_STRUCTURE,
+      D3D12_BARRIER_ACCESS_SHADER_RESOURCE, D3D12_BARRIER_LAYOUT_UNDEFINED}},
 };
 
 D3D12AccessInfo combine(Access access) {
@@ -179,6 +182,22 @@ D3D12_COMPARISON_FUNC toD3D12(CompareOp op) {
 
 bool isSampler(BindingType type) {
     return type == BindingType::Sampler || type == BindingType::ComparisonSampler;
+}
+
+// without the instances, which are only known when it's built
+D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_INPUTS accelInputs(const D3D12AccelStruct& accel) {
+    D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_INPUTS inputs = {};
+    inputs.Flags = D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAG_PREFER_FAST_TRACE;
+    inputs.DescsLayout = D3D12_ELEMENTS_LAYOUT_ARRAY;
+    if (accel.maxInstances > 0) {
+        inputs.Type = D3D12_RAYTRACING_ACCELERATION_STRUCTURE_TYPE_TOP_LEVEL;
+        inputs.NumDescs = accel.maxInstances;
+    } else {
+        inputs.Type = D3D12_RAYTRACING_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL;
+        inputs.NumDescs = static_cast<UINT>(accel.geometry.size());
+        inputs.pGeometryDescs = accel.geometry.data();
+    }
+    return inputs;
 }
 
 Result hresultToResult(HRESULT result) {

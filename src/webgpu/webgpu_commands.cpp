@@ -113,6 +113,10 @@ void WebgpuCommandList::copyTextureToBuffer(const BufferTextureCopy& copy) {
 }
 
 // WebGPU works out its own barriers, so this only checks them
+void WebgpuCommandList::buildAccelStructs(Span<const AccelBuild> /*builds*/) {
+    error("WebGPU has no ray tracing");
+}
+
 void WebgpuCommandList::barrier(Span<const BufferBarrier> buffers,
                                 Span<const TextureBarrier> textures) {
     if (state_ != State::Recording && state_ != State::ComputePass) {

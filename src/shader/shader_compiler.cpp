@@ -195,6 +195,10 @@ bool readResource(slang::VariableLayoutReflection* field, BindGroupLayoutEntry* 
     if (type->getKind() != Kind::Resource) return false;
     const bool writable = type->getResourceAccess() != SLANG_RESOURCE_ACCESS_READ;
     const unsigned shape = type->getResourceShape() & SLANG_RESOURCE_BASE_SHAPE_MASK;
+    if (shape == SLANG_ACCELERATION_STRUCTURE) {
+        out->type = BindingType::AccelStruct;
+        return true;
+    }
     if (shape != SLANG_STRUCTURED_BUFFER && shape != SLANG_BYTE_ADDRESS_BUFFER) {
         if (writable) return readStorageTexture(field, out);
         return readTexture(type, out);
@@ -328,16 +332,19 @@ bool ShaderCompiler::compile(Backend backend, const char* name, ShaderProgram* o
         return fail(messages, name, "can't start Slang");
     }
     const Target format = targetFor(backend);
-    slang::CompilerOptionEntry options[2];
+    slang::CompilerOptionEntry options[3];
     options[0].name = slang::CompilerOptionName::VulkanUseEntryPointName;
     options[0].value.intValue0 = 1;
     options[1].name = slang::CompilerOptionName::BindlessSpaceIndex;
     options[1].value.intValue0 = static_cast<int>(kMaxBindGroups);
+    // without this, Slang warns about shaders that trace rays
+    options[2].name = slang::CompilerOptionName::Capability;
+    options[2].value.intValue0 = impl_->global->findCapability("spvRayQueryKHR");
     slang::TargetDesc target;
     target.format = format.format;
     target.profile = impl_->global->findProfile(format.profile);
     target.compilerOptionEntries = options;
-    target.compilerOptionEntryCount = 2;
+    target.compilerOptionEntryCount = backend == Backend::Vulkan ? 3 : 2;
     // a file of your own finds the files next to it first
     const std::string folder = isFile(name) ? folderOf(name) : impl_->directory;
     const char* const paths[] = {folder.c_str(), impl_->directory.c_str()};
@@ -354,10 +361,12 @@ bool ShaderCompiler::compile(Backend backend, const char* name, ShaderProgram* o
     desc.defaultMatrixLayoutMode = SLANG_MATRIX_LAYOUT_COLUMN_MAJOR;
     desc.searchPaths = paths;
     desc.searchPathCount = 2;
-    const slang::PreprocessorMacroDesc macros[] = {
-        {"BINDLESS", backend == Backend::WebGPU ? "0" : "1"}};
+    // what the shader language has, though some GPUs don't
+    const char* const notInWgsl = backend == Backend::WebGPU ? "0" : "1";
+    const slang::PreprocessorMacroDesc macros[] = {{"BINDLESS", notInWgsl},
+                                                   {"RAY_QUERY", notInWgsl}};
     desc.preprocessorMacros = macros;
-    desc.preprocessorMacroCount = 1;
+    desc.preprocessorMacroCount = std::size(macros);
 
     // a new session each time, because a session never rereads a file
     Slang::ComPtr<slang::ISession> session;

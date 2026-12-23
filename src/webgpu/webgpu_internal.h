@@ -98,6 +98,7 @@ public:
                     uint64_t size) override;
     void copyBufferToTexture(const BufferTextureCopy& copy) override;
     void copyTextureToBuffer(const BufferTextureCopy& copy) override;
+    void buildAccelStructs(Span<const AccelBuild> builds) override;
     void barrier(Span<const BufferBarrier> buffers, Span<const TextureBarrier> textures) override;
     void beginComputePass(const ComputePassDesc& desc) override;
     void endComputePass() override;
@@ -162,6 +163,8 @@ public:
     Result createComputePipeline(const ComputePipelineDesc& desc, PipelineHandle* out) override;
     Result createRenderPipeline(const RenderPipelineDesc& desc, PipelineHandle* out) override;
     Result createTimestampHeap(uint32_t count, TimestampHeapHandle* out) override;
+    Result createAccelStruct(const AccelStructDesc& desc, AccelStructHandle* out) override;
+    uint64_t accelScratchBytes(AccelStructHandle /*handle*/) const override { return 0; }
     Result pipelineStatus(PipelineHandle pipeline) override;
     BufferHandle transientBuffer() const override { return transientBuffer_; }
 
@@ -173,6 +176,7 @@ public:
     void destroy(BindGroupHandle handle) override;
     void destroy(PipelineHandle handle) override;
     void destroy(TimestampHeapHandle handle) override;
+    void destroy(AccelStructHandle /*handle*/) override {}
 
     BindlessIndex bindlessIndex(TextureViewHandle view, bool writable) override;
     BindlessIndex bindlessIndex(SamplerHandle sampler) override;

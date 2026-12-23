@@ -43,8 +43,10 @@ struct FeatureChain {
     VkPhysicalDeviceVulkan11Features v11 = {};
     VkPhysicalDeviceVulkan12Features v12 = {};
     VkPhysicalDeviceVulkan13Features v13 = {};
+    VkPhysicalDeviceAccelerationStructureFeaturesKHR accel = {};
+    VkPhysicalDeviceRayQueryFeaturesKHR rayQuery = {};
 
-    void link() {
+    void link(bool rays) {
         core.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2;
         v11.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_1_FEATURES;
         v12.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES;
@@ -52,12 +54,21 @@ struct FeatureChain {
         core.pNext = &v11;
         v11.pNext = &v12;
         v12.pNext = &v13;
+        if (!rays) return;
+        accel.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ACCELERATION_STRUCTURE_FEATURES_KHR;
+        rayQuery.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_RAY_QUERY_FEATURES_KHR;
+        v13.pNext = &accel;
+        accel.pNext = &rayQuery;
     }
 };
 
+constexpr const char* kRayExtensions[] = {VK_KHR_ACCELERATION_STRUCTURE_EXTENSION_NAME,
+                                          VK_KHR_RAY_QUERY_EXTENSION_NAME,
+                                          VK_KHR_DEFERRED_HOST_OPERATIONS_EXTENSION_NAME};
+
 bool hasRequiredFeatures(VkPhysicalDevice physical) {
     FeatureChain have;
-    have.link();
+    have.link(false);
     vkGetPhysicalDeviceFeatures2(physical, &have.core);
     return have.v11.shaderDrawParameters && have.v12.timelineSemaphore && have.v12.hostQueryReset &&
            have.v13.dynamicRendering && have.v13.synchronization2 &&
@@ -111,6 +122,18 @@ std::vector<VkExtensionProperties> deviceExtensions(VkPhysicalDevice physical) {
     return extensions;
 }
 
+bool hasRayQuery(VkPhysicalDevice physical) {
+    const std::vector<VkExtensionProperties> available = deviceExtensions(physical);
+    for (const char* name : kRayExtensions) {
+        if (!contains(available, name, extensionName)) return false;
+    }
+    FeatureChain have;
+    have.link(true);
+    vkGetPhysicalDeviceFeatures2(physical, &have.core);
+    return have.v12.bufferDeviceAddress && have.accel.accelerationStructure &&
+           have.rayQuery.rayQuery;
+}
+
 }
 
 VulkanDevice::VulkanDevice()
@@ -122,7 +145,8 @@ VulkanDevice::VulkanDevice()
       groups(16384),
       pipelines(4096),
       timestampHeaps(256),
-      surfaces(16) {}
+      surfaces(16),
+      accelStructs(16384) {}
 
 void VulkanDevice::log(LogLevel level, const char* format, ...) {
     if (!log_) return;
@@ -191,7 +215,8 @@ Result VulkanDevice::init(const DeviceDesc& desc) {
     transient.name = "transient";
     transient.size = transientPerFrame_ * kFramesInFlight;
     transient.usage = BufferUsage::CopySrc | BufferUsage::Uniform | BufferUsage::Vertex |
-                      BufferUsage::Index | BufferUsage::Storage | BufferUsage::Indirect;
+                      BufferUsage::Index | BufferUsage::Storage | BufferUsage::Indirect |
+                      BufferUsage::AccelInput;
     result = allocateBuffer(transient, true, &transientBuffer_);
     if (result != Result::Ok) return result;
     transientMapped_ = static_cast<char*>(buffers.get(transientBuffer_)->mapped);
@@ -301,11 +326,12 @@ Result VulkanDevice::createLogicalDevice(const DeviceDesc& desc) {
         return Result::Unsupported;
     }
 
+    const bool rays = hasAny(caps_.features, Feature::RayQuery);
     FeatureChain have;
-    have.link();
+    have.link(false);
     vkGetPhysicalDeviceFeatures2(physical_, &have.core);
     FeatureChain use;
-    use.link();
+    use.link(rays);
     use.core.features.multiDrawIndirect = VK_TRUE;
     use.core.features.drawIndirectFirstInstance = VK_TRUE;
     use.core.features.samplerAnisotropy = VK_TRUE;
@@ -328,6 +354,11 @@ Result VulkanDevice::createLogicalDevice(const DeviceDesc& desc) {
     }
     use.v13.dynamicRendering = VK_TRUE;
     use.v13.synchronization2 = VK_TRUE;
+    if (rays) {
+        use.v12.bufferDeviceAddress = VK_TRUE;
+        use.accel.accelerationStructure = VK_TRUE;
+        use.rayQuery.rayQuery = VK_TRUE;
+    }
 
     std::vector<const char*> extensions;
     const std::vector<VkExtensionProperties> available = deviceExtensions(physical_);
@@ -344,6 +375,9 @@ Result VulkanDevice::createLogicalDevice(const DeviceDesc& desc) {
         extensions.push_back(VK_KHR_MAINTENANCE_8_EXTENSION_NAME);
         maintenance8.pNext = use.core.pNext;
         use.core.pNext = &maintenance8;
+    }
+    if (rays) {
+        extensions.insert(extensions.end(), std::begin(kRayExtensions), std::end(kRayExtensions));
     }
 
     const float priority = 1.0f;
@@ -373,6 +407,7 @@ Result VulkanDevice::createLogicalDevice(const DeviceDesc& desc) {
     allocatorInfo.instance = instance_;
     allocatorInfo.vulkanApiVersion = kApiVersion;
     allocatorInfo.pVulkanFunctions = &functions;
+    if (rays) allocatorInfo.flags = VMA_ALLOCATOR_CREATE_BUFFER_DEVICE_ADDRESS_BIT;
     return check(vmaCreateAllocator(&allocatorInfo, &allocator_), "vmaCreateAllocator");
 }
 
@@ -390,7 +425,7 @@ void VulkanDevice::fillCaps() {
     properties.pNext = &v11;
     vkGetPhysicalDeviceProperties2(physical_, &properties);
     FeatureChain have;
-    have.link();
+    have.link(false);
     vkGetPhysicalDeviceFeatures2(physical_, &have.core);
 
     const VkPhysicalDeviceLimits& limits = properties.properties.limits;
@@ -423,6 +458,7 @@ void VulkanDevice::fillCaps() {
     if (have.core.features.shaderInt64 && have.v12.shaderBufferInt64Atomics) {
         caps_.features = caps_.features | Feature::Atomic64MinMax;
     }
+    if (hasRayQuery(physical_)) caps_.features = caps_.features | Feature::RayQuery;
 }
 
 void VulkanDevice::shutdown() {
@@ -442,10 +478,11 @@ void VulkanDevice::shutdown() {
         pipelines.forEach([&](VulkanPipeline& item) { rest.pipelines.push_back(item); });
         timestampHeaps.forEach(
             [&](VulkanTimestampHeap& item) { rest.queryPools.push_back(item.pool); });
+        accelStructs.forEach([&](VulkanAccelStruct& item) { rest.accelStructs.push_back(item); });
         const size_t ours = transientBuffer_ ? 1 : 0;
         const size_t leaks = rest.buffers.size() - ours + rest.textures.size() + rest.views.size() +
                              rest.samplers.size() + rest.layouts.size() + rest.pipelines.size() +
-                             rest.queryPools.size();
+                             rest.queryPools.size() + rest.accelStructs.size();
         if (leaks > 0) log(LogLevel::Warning, "%zu resources were never destroyed", leaks);
 
         for (Frame& frame : frames_) {
@@ -469,6 +506,10 @@ void VulkanDevice::shutdown() {
 }
 
 void VulkanDevice::collect(Garbage& garbage) {
+    for (const VulkanAccelStruct& item : garbage.accelStructs) {
+        vk.vkDestroyAccelerationStructureKHR(device, item.native, nullptr);
+        vmaDestroyBuffer(allocator_, item.buffer, item.allocation);
+    }
     for (const VulkanBuffer& item : garbage.buffers) {
         vmaDestroyBuffer(allocator_, item.buffer, item.allocation);
     }
