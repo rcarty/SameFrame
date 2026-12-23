@@ -1,0 +1,32 @@
+# run with cmake -DFOLDER=scenes/sponza -P cmake/get_sponza.cmake
+set(url https://raw.githubusercontent.com/KhronosGroup/glTF-Sample-Assets/6927e3f720516e33929f0361d564a2c075f4b3d2/Models/Sponza)
+
+function(download from to)
+  if(EXISTS "${FOLDER}/${to}")
+    return()
+  endif()
+  # renamed once it's complete, so stopping halfway is safe
+  file(DOWNLOAD "${url}/${from}" "${FOLDER}/${to}.part" STATUS status TLS_VERIFY ON)
+  list(GET status 0 code)
+  if(NOT code EQUAL 0)
+    file(REMOVE "${FOLDER}/${to}.part")
+    message(FATAL_ERROR "can't download ${to}: ${status}")
+  endif()
+  file(RENAME "${FOLDER}/${to}.part" "${FOLDER}/${to}")
+endfunction()
+
+message(STATUS "Downloading Sponza, about 50 MB")
+download(LICENSE.md LICENSE.md)
+download(glTF/Sponza.gltf Sponza.json)
+file(READ "${FOLDER}/Sponza.json" scene)
+foreach(list buffers images)
+  string(JSON count LENGTH "${scene}" ${list})
+  math(EXPR last "${count} - 1")
+  foreach(i RANGE ${last})
+    string(JSON file GET "${scene}" ${list} ${i} uri)
+    download("glTF/${file}" "${file}")
+  endforeach()
+endforeach()
+# last, so the scene menu never shows half of it
+file(RENAME "${FOLDER}/Sponza.json" "${FOLDER}/Sponza.gltf")
+message(STATUS "Sponza is in ${FOLDER}")

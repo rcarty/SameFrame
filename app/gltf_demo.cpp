@@ -55,7 +55,7 @@ struct MaterialConstants {
 static_assert(sizeof(ViewConstants) == 512 && sizeof(MaterialConstants) == 64);
 
 // panes and shader reloads share one copy
-std::shared_ptr<const Scene> sharedScene(const std::string& path) {
+std::shared_ptr<const Scene> sharedScene(const std::string& path, std::string* error) {
     static std::string lastPath;
     static std::weak_ptr<const Scene> last;
     std::shared_ptr<const Scene> found = last.lock();
@@ -64,7 +64,10 @@ std::shared_ptr<const Scene> sharedScene(const std::string& path) {
     std::string messages;
     const bool loaded = loadGltf(path, scene.get(), &messages);
     std::fprintf(stderr, "%s", messages.c_str());
-    if (!loaded) return nullptr;
+    if (!loaded) {
+        *error = "Can't open this scene\n" + messages;
+        return nullptr;
+    }
     lastPath = path;
     last = scene;
     return scene;
@@ -142,7 +145,7 @@ bool findParam(const sf::ShaderProgram& program, const char* name, sf::ParamType
 }
 
 GltfDemo::GltfDemo(const std::string& path)
-    : scene_(sharedScene(path.empty() ? kDefaultScene : path)) {
+    : scene_(sharedScene(path.empty() ? kDefaultScene : path, &error_)) {
     if (scene_) prepareDraws();
 }
 

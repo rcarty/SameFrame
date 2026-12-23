@@ -1,6 +1,7 @@
 docs/
 
 build/
+scenes/
 .vs/
 .vscode/
 CMakeUserPresets.json

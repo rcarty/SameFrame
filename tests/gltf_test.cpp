@@ -2,9 +2,11 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <filesystem>
 #include <fstream>
 #include <memory>
 #include <string>
+#include <system_error>
 #include <utility>
 #include <vector>
 
@@ -14,6 +16,7 @@
 #include "files.h"
 #include "gltf_scene.h"
 #include "image/compare.h"
+#include "scene_files.h"
 #include "shadow_cascades.h"
 #include "test_adapter.h"
 
@@ -75,6 +78,39 @@ bool testBrokenFiles(const std::string& path) {
              ok;
     }
     std::remove(kBroken);
+    return ok;
+}
+
+bool testSceneMenu(const std::string& path) {
+    namespace fs = std::filesystem;
+    std::error_code error;
+    const fs::path folder = "gltf_test_scenes";
+    const std::string inside = (folder / "house" / "House.GLB").string();
+    fs::remove_all(folder, error);
+    bool ok = check(findScenes(folder.string()).size() == 1, "no scenes folder");
+    fs::create_directories(folder / "house" / "deeper", error);
+    fs::copy_file(path, inside, error);
+    fs::copy_file(path, folder / "Boat.glb", error);
+    fs::copy_file(path, folder / "house" / "deeper" / "Hidden.glb", error);
+    fs::copy_file(path, folder / "notes.txt", error);
+    const std::vector<SceneFile> scenes = findScenes(folder.string());
+    ok = check(scenes.size() == 3 && scenes[0].path.empty() && scenes[1].name == "Boat" &&
+                   scenes[2].name == "House",
+               "the scene menu") &&
+         ok;
+    ok = check(isSameScene(inside, fs::absolute(inside, error).string()) &&
+                   !isSameScene(inside, scenes[1].path) && !isSameScene("", inside),
+               "the same scene") &&
+         ok;
+    DemoOptions options;
+    options.name = "gltf";
+    ok = check(options.label() == "gltf", "label") && ok;
+    options.scene = inside;
+    ok = check(options.label() == "gltf-House", "label with a scene") && ok;
+    fs::remove_all(folder, error);
+    for (const DemoInfo& demo : demoInfos()) {
+        ok = check(std::string(demoTitle(demo.name)) == demo.title, "demo title") && ok;
+    }
     return ok;
 }
 
@@ -254,6 +290,7 @@ int main(int argc, char** argv) {
     if (argc != 3) return 2;
     bool ok = testLoader(argv[2]);
     ok = testBrokenFiles(argv[2]) && ok;
+    ok = testSceneMenu(argv[2]) && ok;
     ok = testCascades() && ok;
     ok = testDrawing(argv[1], argv[2]) && ok;
     return ok ? 0 : 1;

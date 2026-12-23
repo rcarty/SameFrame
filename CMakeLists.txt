@@ -208,6 +208,8 @@ add_library(sameframe_demos STATIC
   app/program_layout.h
   app/ray_scene.cpp
   app/ray_scene.h
+  app/scene_files.cpp
+  app/scene_files.h
   app/shader_params.cpp
   app/shader_params.h
   app/shader_check.cpp
@@ -232,9 +234,11 @@ target_link_libraries(sameframe_demos PUBLIC sameframe_shader sameframe_image sa
   PRIVATE gltf_libraries)
 if(EMSCRIPTEN)
   target_compile_definitions(sameframe_demos PRIVATE SAMEFRAME_ASSET_DIR="/assets"
+                             SAMEFRAME_SCENE_DIR="/scenes"
                              SAMEFRAME_BUILT_SHADER_DIR="/shaders")
 else()
   target_compile_definitions(sameframe_demos PRIVATE SAMEFRAME_ASSET_DIR="${CMAKE_SOURCE_DIR}/assets"
+                             SAMEFRAME_SCENE_DIR="${CMAKE_SOURCE_DIR}/scenes"
                              SAMEFRAME_BUILT_SHADER_DIR="${CMAKE_BINARY_DIR}/shaders")
 endif()
 sameframe_options(sameframe_demos)
@@ -276,6 +280,9 @@ sameframe_options(sameframe)
 add_executable(shader_pack tools/shader_pack/main.cpp)
 target_link_libraries(shader_pack PRIVATE sameframe_shader)
 sameframe_options(shader_pack)
+
+add_custom_target(sponza COMMAND ${CMAKE_COMMAND} -DFOLDER=${CMAKE_SOURCE_DIR}/scenes/sponza
+  -P ${CMAKE_SOURCE_DIR}/cmake/get_sponza.cmake VERBATIM)
 
 enable_testing()
 if(WIN32)

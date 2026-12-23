@@ -30,9 +30,10 @@ bool parseBackends(const std::string& text, std::vector<sf::Backend>* out) {
 }
 
 bool parseDemo(const std::string& text, std::string* out) {
-    const sf::Span<const char* const> names = demoNames();
+    const sf::Span<const DemoInfo> demos = demoInfos();
     *out = text;
-    return std::any_of(names.begin(), names.end(), [&](const char* name) { return text == name; });
+    return std::any_of(demos.begin(), demos.end(),
+                       [&](const DemoInfo& demo) { return text == demo.name; });
 }
 
 bool parseView(const std::string& text, View* out) {
@@ -109,10 +110,10 @@ void printUsage() {
                  "  --backend all|vulkan,d3d12,webgpu,metal\n"
                  "  --adapter name\n"
                  "  --demo name             one of:");
-    for (const char* name : demoNames()) std::fprintf(stderr, " %s", name);
+    for (const DemoInfo& demo : demoInfos()) std::fprintf(stderr, " %s", demo.name);
     std::fprintf(stderr,
                  "\n"
-                 "  --scene file.glb\n"
+                 "  --scene file.glb        a .glb or .gltf for the gltf demo\n"
                  "  --shader file.slang     draws a shader of your own\n"
                  "  --camera file.txt       a camera saved from the panel\n"
                  "  --set name=value        starts a slider there, colours are r,g,b\n"

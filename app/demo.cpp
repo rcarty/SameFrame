@@ -8,6 +8,7 @@
 #include "headless.h"
 #include "mpm.h"
 #include "ocean.h"
+#include "scene_files.h"
 #include "triangle.h"
 #include "user_shader.h"
 
@@ -15,12 +16,15 @@ namespace sf = sameframe;
 
 namespace {
 
-constexpr const char* kNames[] = {"cube",  "gltf",   "gpu_driven", "mpm",
-                                  "ocean", "shader", "triangle"};
+constexpr DemoInfo kDemos[] = {{"triangle", "Triangle"},        {"cube", "Spinning cubes"},
+                               {"gltf", "glTF scenes"},         {"gpu_driven", "Million rocks"},
+                               {"mpm", "Jelly, sand and snow"}, {"ocean", "Ocean"},
+                               {"shader", "Your own shader"}};
 
 }
 
 std::string DemoOptions::label() const {
+    if (name == "gltf" && !scene.empty()) return name + "-" + sceneName(scene);
     if (name != "shader") return name;
     if (shader.empty()) return "example";
     return std::filesystem::path(shader).stem().string();
@@ -37,7 +41,14 @@ sf::Result Demo::resize(sf::Device& /*device*/, uint32_t /*width*/, uint32_t /*h
     return sf::Result::Ok;
 }
 
-sf::Span<const char* const> demoNames() { return kNames; }
+sf::Span<const DemoInfo> demoInfos() { return kDemos; }
+
+const char* demoTitle(const std::string& name) {
+    for (const DemoInfo& demo : kDemos) {
+        if (name == demo.name) return demo.title;
+    }
+    return "";
+}
 
 std::unique_ptr<Demo> makeDemo(const DemoOptions& options) {
     if (options.name == "cube") return std::make_unique<Cube>();

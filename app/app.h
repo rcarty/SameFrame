@@ -11,6 +11,7 @@
 #include "demo.h"
 #include "difference.h"
 #include "pane.h"
+#include "scene_files.h"
 #include "shader_params.h"
 #include "timing.h"
 #include "ui.h"
@@ -30,7 +31,8 @@ struct App {
     uint32_t width = 0;  // without a window
     uint32_t height = 0;
     uint64_t capture = 0;
-    std::string saved;  // what the last save button did
+    std::vector<SceneFile> scenes;  // in the scene menu
+    std::string saved;              // what the last save button did
 
     // the panel sets these, and they happen before the next frame
     std::string nextDemo;

@@ -22,6 +22,7 @@
 #include "pane.h"
 #include "panel.h"
 #include "sameframe/rhi.h"
+#include "scene_files.h"
 #include "shader/shader_compiler.h"
 #include "shader_check.h"
 #include "timing.h"
@@ -294,8 +295,12 @@ void handleEvent(App& app, const SDL_Event& event) {
             app.demo.shader = path;
             app.nextDemo = "shader";
             app.saved.clear();
+        } else if (isSceneFile(path)) {
+            app.demo.scene = path;
+            app.nextDemo = "gltf";
+            app.saved.clear();
         } else {
-            app.saved = "Only .slang files can be dropped here";
+            app.saved = "Only .slang, .gltf and .glb files can be dropped here";
         }
         return;
     }
@@ -424,7 +429,8 @@ bool runLoop(App& app, const Panes& panes, const Options& options, sf::ShaderCom
         if (!options.switchTo.empty() && drawn == options.frames / 2)
             app.nextDemo = options.switchTo;
         if (!app.nextDemo.empty()) {
-            app.params = {};
+            // a new scene keeps the sliders
+            if (app.nextDemo != "gltf" || app.demo.name != "gltf") app.params = {};
             startDemo(app, panes, app.nextDemo);
             app.nextDemo.clear();
         }

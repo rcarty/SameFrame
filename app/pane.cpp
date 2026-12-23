@@ -97,9 +97,12 @@ bool Pane::setDemo(const DemoOptions& options) {
     demoHeight_ = 0;
     demo_ = makeDemo(options);
     if (!demo_ || demo_->init(*device_) != sf::Result::Ok) {
-        if (demo_) demo_->shutdown(*device_);
+        if (demo_) {
+            error_ = demo_->error();
+            demo_->shutdown(*device_);
+        }
         demo_ = nullptr;
-        error_ = "This demo can't run here";
+        if (error_.empty()) error_ = "This demo can't run here";
         return false;
     }
     for (const char* name : demo_->shaders()) {

@@ -11,6 +11,7 @@
 #include "backend.h"
 #include "camera_preset.h"
 #include "chart.h"
+#include "scene_files.h"
 #include "shader_check.h"
 
 namespace sf = sameframe;
@@ -122,6 +123,21 @@ void drawDifferenceOptions(App& app) {
     ImGui::TextDisabled("grey: same, blue: within tolerance, red to white: over it");
 }
 
+void drawSceneMenu(App& app) {
+    if (!ImGui::BeginCombo("scene", sceneName(app.demo.scene).c_str())) return;
+    if (ImGui::IsWindowAppearing()) app.scenes = findScenes();
+    for (const SceneFile& scene : app.scenes) {
+        ImGui::PushID(scene.path.c_str());
+        if (ImGui::Selectable(scene.name.c_str(), isSameScene(scene.path, app.demo.scene))) {
+            app.demo.scene = scene.path;
+            app.nextDemo = "gltf";
+        }
+        ImGui::PopID();
+    }
+    ImGui::TextDisabled("drop a .glb or .gltf on the window,\nor put it in the scenes folder");
+    ImGui::EndCombo();
+}
+
 void drawVerdicts(App& app, const Panes& panes) {
     constexpr ImVec4 kGood = {0.35f, 0.8f, 0.45f, 1.0f};
     constexpr ImVec4 kBad = {1.0f, 0.45f, 0.35f, 1.0f};
@@ -192,12 +208,13 @@ std::string saveMessage(bool ok, const std::string& name) {
 void drawPanel(App& app, const Panes& panes) {
     ImGui::SetNextWindowPos({10, 10}, ImGuiCond_FirstUseEver);
     ImGui::Begin("SameFrame", nullptr, ImGuiWindowFlags_AlwaysAutoResize);
-    if (ImGui::BeginCombo("demo", app.demo.name.c_str())) {
-        for (const char* name : demoNames()) {
-            if (ImGui::Selectable(name, app.demo.name == name)) app.nextDemo = name;
+    if (ImGui::BeginCombo("demo", demoTitle(app.demo.name))) {
+        for (const DemoInfo& demo : demoInfos()) {
+            if (ImGui::Selectable(demo.title, app.demo.name == demo.name)) app.nextDemo = demo.name;
         }
         ImGui::EndCombo();
     }
+    if (kIsDesktop && app.demo.name == "gltf") drawSceneMenu(app);
     if (ImGui::Button("Restart")) app.frame.number = 0;
     if (kIsDesktop) {
         ImGui::SameLine();

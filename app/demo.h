@@ -32,7 +32,7 @@ struct DemoOptions {
     std::string scene;
     std::string shader;  // a .slang file for the shader demo, or empty for its example
 
-    // the file's name for the shader demo
+    // for file names and reports, with the name of any file it opened
     std::string label() const;
 };
 
@@ -66,7 +66,13 @@ public:
     virtual std::string error() const { return {}; }
 };
 
-sameframe::Span<const char* const> demoNames();
+struct DemoInfo {
+    const char* name;   // for --demo
+    const char* title;  // for the menu
+};
+
+sameframe::Span<const DemoInfo> demoInfos();
+const char* demoTitle(const std::string& name);
 
 // null if there's no demo with that name
 std::unique_ptr<Demo> makeDemo(const DemoOptions& options);

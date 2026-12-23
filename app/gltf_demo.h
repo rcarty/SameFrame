@@ -31,6 +31,8 @@ public:
     void record(sameframe::CommandList& cmd, const DemoFrame& frame,
                 const DemoTarget& target) override;
 
+    std::string error() const override { return error_; }
+
 private:
     // blended, double sided and mirrored, one bit each
     static constexpr size_t kVariants = 8;
@@ -90,6 +92,7 @@ private:
     void recordDraws(sameframe::CommandList& cmd, const Pipelines& pipelines, DrawKind kind,
                      size_t first, size_t last, sameframe::Span<const uint32_t> offsets) const;
 
+    std::string error_;                   // why it didn't load
     std::shared_ptr<const Scene> scene_;  // null if it didn't load
     std::vector<Draw> draws_;             // opaque ones first
     size_t opaqueCount_ = 0;
