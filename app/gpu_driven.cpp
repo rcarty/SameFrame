@@ -214,7 +214,7 @@ sf::Result GpuDriven::createTextures(sf::Device& device) {
 sf::Result GpuDriven::createMaterials(sf::Device& device) {
     std::vector<Material> materials(scene_->textures.size());
     for (size_t i = 0; i < materials.size(); ++i) {
-        const float(&tint)[4] = scene_->textures[i].tint;
+        const auto& tint = scene_->textures[i].tint;
         std::copy(std::begin(tint), std::end(tint), materials[i].tint);
         // without bindless the material's number picks a layer of the array
         if (textures_.size() == 1) continue;
