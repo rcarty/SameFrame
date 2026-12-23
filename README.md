@@ -27,9 +27,25 @@ Save a file in `shaders` while it runs and every pane picks it up. If it doesn't
 - `--demo mpm` drops a marble knot made of particles onto the floor. Its material slider goes from jelly (0) to sand, snow and liquid (3).
 - `--demo gpu_driven` draws a planet with a ring of a million rocks. Compute shaders pick what's visible and write the draws, so the CPU does the same work however many there are. Set `occlusion` to 0 to draw hidden rocks too, or `freeze` to 1 to keep the current list while you fly around.
 - `--demo gltf` draws a glTF scene with metal and roughness materials, a sun that casts shadows, and a sky that lights it and shows in reflections. `--scene file.glb` picks the file, and without it you get the test scene in `assets`.
-- `--image out.png` writes one frame per backend to `out-vulkan.png` and so on, instead of opening a window. With one backend it writes `out.png`.
+- `--set size=0.5` starts a slider somewhere else, and can be used more than once.
+- `--camera file.txt` starts from a camera saved with the panel's **Save camera** button.
 
-`image_compare a.png b.png --heat-map diff.png` compares two images.
+`sameframe --help` lists the rest.
+
+### Comparing backends
+
+- **Differences:** tick **Show differences**, or start with `--view difference`. The first pane keeps its picture, and the others show where theirs doesn't match it.
+- **Timings:** the times in the panel are rough, as the panes slow each other down. **Time one at a time** gives each backend the GPU to itself, then draws a graph and can save it.
+
+These run without opening a window:
+
+```sh
+sameframe --image out.png --frame 100        # out-vulkan.png and so on, or just out.png for one backend
+sameframe --difference diff.png --frame 100  # where each backend differs from the first
+sameframe --time times.csv                   # every time measured, and a graph in times.svg
+```
+
+`image_compare a.png b.png --heat-map diff.png` compares any two images.
 
 WebGPU runs on a prebuilt copy of Google's Dawn that CMake downloads. Leave it out with `-DSAMEFRAME_WEBGPU=OFF`.
 

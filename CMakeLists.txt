@@ -159,6 +159,8 @@ target_include_directories(gltf_libraries SYSTEM PUBLIC third_party)
 add_library(sameframe_demos STATIC
   app/backend.cpp
   app/backend.h
+  app/chart.cpp
+  app/chart.h
   app/cube.cpp
   app/cube.h
   app/demo.cpp
@@ -183,18 +185,25 @@ add_library(sameframe_demos STATIC
   app/gpu_timer.h
   app/gpu_upload.cpp
   app/gpu_upload.h
+  app/headless.cpp
+  app/headless.h
   app/live_shader.cpp
   app/live_shader.h
   app/mpm.cpp
   app/mpm.h
   app/mpm_scene.cpp
   app/mpm_scene.h
+  app/offscreen.cpp
+  app/offscreen.h
   app/program_layout.cpp
   app/program_layout.h
   app/shader_params.cpp
   app/shader_params.h
   app/shadow_cascades.cpp
   app/shadow_cascades.h
+  app/timing.cpp
+  app/timing.h
+  app/timing_files.cpp
   app/triangle.cpp
   app/triangle.h
   app/ui.cpp
@@ -223,7 +232,19 @@ if(EMSCRIPTEN)
   return()
 endif()
 
-add_executable(sameframe app/main.cpp app/pane.cpp app/pane.h app/window.cpp app/window.h)
+add_executable(sameframe
+  app/app.h
+  app/difference.cpp
+  app/difference.h
+  app/main.cpp
+  app/options.cpp
+  app/options.h
+  app/pane.cpp
+  app/pane.h
+  app/panel.cpp
+  app/panel.h
+  app/window.cpp
+  app/window.h)
 target_link_libraries(sameframe PRIVATE sameframe_demos SDL3::SDL3)
 target_compile_definitions(sameframe PRIVATE SDL_MAIN_HANDLED SAMEFRAME_SHADER_DIR="${CMAKE_SOURCE_DIR}/shaders")
 if(UNIX AND NOT APPLE)
@@ -251,6 +272,13 @@ target_link_libraries(same_image_test PRIVATE sameframe_demos)
 sameframe_options(same_image_test)
 add_test(NAME same_image COMMAND same_image_test "${CMAKE_SOURCE_DIR}/shaders")
 set_tests_properties(same_image PROPERTIES SKIP_RETURN_CODE 77)
+
+add_executable(timing_test tests/timing_test.cpp)
+target_link_libraries(timing_test PRIVATE sameframe_demos)
+sameframe_options(timing_test)
+add_test(NAME timing COMMAND timing_test "${CMAKE_SOURCE_DIR}/shaders")
+# other tests would get in the way of the times
+set_tests_properties(timing PROPERTIES SKIP_RETURN_CODE 77 RUN_SERIAL ON)
 
 add_executable(gltf_test tests/gltf_test.cpp)
 target_link_libraries(gltf_test PRIVATE sameframe_demos)

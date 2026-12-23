@@ -15,6 +15,12 @@ double smoothed(double average, double latest) {
     return average == 0.0 ? latest : average + (latest - average) * kWeight;
 }
 
+double totalTime(const std::vector<PassTime>& passes) {
+    double sum = 0.0;
+    for (const PassTime& pass : passes) sum += pass.milliseconds;
+    return sum;
+}
+
 sf::Result GpuTimer::init(sf::Device& device) {
     for (size_t i = 0; i < slots_.size(); ++i) {
         slots_[i].timer = this;
@@ -52,10 +58,9 @@ void GpuTimer::read(sf::Device& device) {
     slots_[slot_].names.clear();
 }
 
-double GpuTimer::total() const {
-    double sum = 0.0;
-    for (const PassTime& pass : passes_) sum += pass.milliseconds;
-    return sum;
+void GpuTimer::keepFrames(size_t count) {
+    framesKept_ = count;
+    frames_.clear();
 }
 
 double GpuTimer::previous(const std::string& name) const {
@@ -69,13 +74,19 @@ void GpuTimer::onRead(sf::Result result, const void* data, uint64_t size, void* 
     const auto* slot = static_cast<const Slot*>(user);
     if (result != sf::Result::Ok || size != slot->names.size() * 2 * sizeof(uint64_t)) return;
     const auto* times = static_cast<const uint64_t*>(data);
+    GpuTimer& timer = *slot->timer;
     std::vector<PassTime> passes;
+    std::vector<PassTime> raw;
     for (size_t i = 0; i < slot->names.size(); ++i) {
         const uint64_t begin = times[i * 2];
         const uint64_t end = times[i * 2 + 1];
         const double latest = end > begin ? static_cast<double>(end - begin) / 1e6 : 0.0;
         const std::string& name = slot->names[i];
-        passes.push_back({name, smoothed(slot->timer->previous(name), latest)});
+        passes.push_back({name, smoothed(timer.previous(name), latest)});
+        raw.push_back({name, latest});
     }
-    slot->timer->passes_ = std::move(passes);
+    timer.passes_ = std::move(passes);
+    if (timer.framesKept_ == 0) return;
+    if (timer.frames_.size() == timer.framesKept_) timer.frames_.pop_front();
+    timer.frames_.push_back(std::move(raw));
 }

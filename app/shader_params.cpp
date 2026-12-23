@@ -3,6 +3,8 @@
 #include <imgui.h>
 
 #include <algorithm>
+#include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <utility>
 
@@ -51,6 +53,48 @@ void drawBools(const sf::ShaderParam& param, uint32_t* values) {
 
 }
 
+bool ShaderParams::set(const std::string& name, const std::string& text) {
+    Override item;
+    item.name = name;
+    const char* at = text.c_str();
+    while (item.components < 4) {
+        char* end = nullptr;
+        item.value[item.components++] = std::strtof(at, &end);
+        if (end == at) return false;
+        at = end;
+        if (*at != ',') break;
+        ++at;
+    }
+    if (name.empty() || *at != 0) return false;
+    overrides_.push_back(item);
+    return true;
+}
+
+bool ShaderParams::checkNames(sf::Span<const sf::ShaderProgram> programs) const {
+    bool ok = true;
+    for (const Override& item : overrides_) {
+        bool known = false;
+        for (const sf::ShaderProgram& program : programs) {
+            for (const sf::ShaderParam& param : program.params) {
+                known = known || (param.name == item.name && param.components == item.components);
+            }
+        }
+        if (known) continue;
+        std::fprintf(stderr, "no slider called %s with %u values\n", item.name.c_str(),
+                     item.components);
+        ok = false;
+    }
+    return ok;
+}
+
+void ShaderParams::setStart(const sf::ShaderParam& param, uint32_t* out) const {
+    setDefault(param, out);
+    for (const Override& item : overrides_) {
+        if (item.name != param.name || item.components != param.components) continue;
+        for (uint32_t i = 0; i < param.components; ++i) toBits(param.type, item.value[i], &out[i]);
+    }
+}
+
 const ShaderParams::Value* ShaderParams::find(const sf::ShaderParam& param) const {
     for (const Value& value : values_) {
         if (value.param.name == param.name && value.param.type == param.type &&
@@ -65,7 +109,7 @@ std::vector<uint8_t> ShaderParams::pack(const sf::ShaderProgram& program) const 
     std::vector<uint8_t> bytes(program.paramsBytes);
     for (const sf::ShaderParam& param : program.params) {
         uint32_t bits[4] = {};
-        setDefault(param, bits);
+        setStart(param, bits);
         const Value* known = find(param);
         std::memcpy(&bytes[param.offset], known ? known->bits : bits, param.components * size_t{4});
     }
@@ -78,7 +122,7 @@ void ShaderParams::reset(sf::Span<const sf::ShaderProgram> programs) {
         for (const sf::ShaderParam& param : program.params) {
             if (next.find(param)) continue;
             Value value;
-            setDefault(param, value.bits);
+            setStart(param, value.bits);
             if (const Value* old = find(param)) value = *old;
             value.param = param;
             next.values_.push_back(std::move(value));

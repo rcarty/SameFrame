@@ -48,7 +48,19 @@ function(sameframe_page target)
     ${assets} ${web_programs} "${CMAKE_SOURCE_DIR}/web/shell.html" "${CMAKE_BINARY_DIR}/${target}_arguments.js")
 endfunction()
 
-add_executable(sameframe app/main.cpp app/pane.cpp app/pane.h app/window.cpp app/window.h)
+add_executable(sameframe
+  app/app.h
+  app/difference.cpp
+  app/difference.h
+  app/main.cpp
+  app/options.cpp
+  app/options.h
+  app/pane.cpp
+  app/pane.h
+  app/panel.cpp
+  app/panel.h
+  app/window.cpp
+  app/window.h)
 target_link_libraries(sameframe PRIVATE sameframe_demos SDL3::SDL3)
 target_compile_definitions(sameframe PRIVATE SDL_MAIN_HANDLED SAMEFRAME_SHADER_DIR="/shaders")
 sameframe_options(sameframe)

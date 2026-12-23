@@ -1,101 +1,36 @@
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_main.h>
-#include <imgui.h>
 
 #include <algorithm>
 #include <cctype>
 #include <cstdio>
-#include <cstdlib>
-#include <cstring>
 #include <memory>
 #include <string>
 #include <vector>
 
+#include "app.h"
 #include "backend.h"
 #include "camera_controllers.h"
+#include "camera_preset.h"
 #include "demo.h"
+#include "difference.h"
+#include "headless.h"
+#include "image/compare.h"
+#include "options.h"
 #include "pane.h"
+#include "panel.h"
 #include "sameframe/rhi.h"
 #include "shader/shader_compiler.h"
-#include "shader_params.h"
-#include "ui.h"
+#include "timing.h"
 #include "window.h"
 
 namespace sf = sameframe;
 
 namespace {
 
-using Panes = std::vector<std::unique_ptr<Pane>>;
-
 constexpr uint32_t kWidth = 1280;
 constexpr uint32_t kHeight = 720;
-
-struct Options {
-    std::string image;
-    std::string adapter;
-    DemoOptions demo;
-    std::vector<sf::Backend> backends;  // empty means all that work here
-    int frames = 0;
-};
-
-struct App {
-    SDL_Window* window = nullptr;
-    sf::OrbitController orbit;
-    DemoOptions demo;
-    DemoFrame frame;
-    ShaderParams params;
-    Ui ui;
-    bool running = true;
-};
-
-bool parseBackends(const std::string& text, std::vector<sf::Backend>* out) {
-    out->clear();
-    if (text == "all") return true;
-    size_t start = 0;
-    while (start <= text.size()) {
-        const size_t end = std::min(text.find(',', start), text.size());
-        sf::Backend backend = sf::Backend::Vulkan;
-        if (!parseBackend(text.substr(start, end - start).c_str(), &backend)) return false;
-        out->push_back(backend);
-        start = end + 1;
-    }
-    return true;
-}
-
-bool isDemo(const char* name) {
-    const sf::Span<const char* const> names = demoNames();
-    return std::any_of(names.begin(), names.end(),
-                       [&](const char* item) { return std::strcmp(item, name) == 0; });
-}
-
-bool parseOptions(int argc, char** argv, Options* out) {
-    for (int i = 1; i < argc; i += 2) {
-        const char* value = i + 1 < argc ? argv[i + 1] : nullptr;
-        if (value && std::strcmp(argv[i], "--image") == 0) {
-            out->image = value;
-        } else if (value && std::strcmp(argv[i], "--adapter") == 0) {
-            out->adapter = value;
-        } else if (value && std::strcmp(argv[i], "--demo") == 0 && isDemo(value)) {
-            out->demo.name = value;
-        } else if (value && std::strcmp(argv[i], "--scene") == 0) {
-            out->demo.scene = value;
-        } else if (value && std::strcmp(argv[i], "--backend") == 0 &&
-                   parseBackends(value, &out->backends)) {
-            continue;
-        } else if (value && std::strcmp(argv[i], "--frames") == 0) {
-            out->frames = static_cast<int>(std::strtol(value, nullptr, 10));
-        } else {
-            std::fprintf(stderr,
-                         "usage: sameframe [--backend all|vulkan,d3d12,webgpu,metal] "
-                         "[--demo name] [--scene file] [--adapter name] "
-                         "[--image file.png] [--frames n]\ndemos:");
-            for (const char* name : demoNames()) std::fprintf(stderr, " %s", name);
-            std::fprintf(stderr, "\n");
-            return false;
-        }
-    }
-    return true;
-}
+constexpr uint32_t kTimedFrames = 200;
 
 bool createPanes(const Options& options, sf::ShaderCompiler& compiler, Panes* out) {
     std::vector<sf::Backend> backends = options.backends;
@@ -117,27 +52,117 @@ bool createPanes(const Options& options, sf::ShaderCompiler& compiler, Panes* ou
     return !out->empty();
 }
 
-// out.png becomes out-vulkan.png and so on when there are several
-std::string imagePath(const std::string& path, const Pane& pane, bool several) {
-    if (!several) return path;
+std::string withoutExtension(const std::string& path) {
     const size_t slash = path.find_last_of("/\\");
     const size_t dot = path.rfind('.');
     const bool hasExtension =
         dot != std::string::npos && (slash == std::string::npos || dot > slash);
-    const size_t split = hasExtension ? dot : path.size();
-    std::string name = backendName(pane.backend());
-    for (char& c : name) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-    return path.substr(0, split) + "-" + name + path.substr(split);
+    return hasExtension ? path.substr(0, dot) : path;
 }
 
-bool writeImages(const Panes& panes, const Options& options, const DemoFrame& frame) {
+// out.png becomes out-vulkan.png and so on when there are several
+std::string imagePath(const std::string& path, const Pane& pane, bool several) {
+    if (!several) return path;
+    std::string name = backendName(pane.backend());
+    for (char& c : name) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    const std::string start = withoutExtension(path);
+    return start + "-" + name + path.substr(start.size());
+}
+
+bool saveImage(const std::string& path, const sf::Image& image) {
+    std::string error;
+    if (sf::savePng(path.c_str(), image, &error)) return true;
+    std::fprintf(stderr, "can't write %s: %s\n", path.c_str(), error.c_str());
+    return false;
+}
+
+// the camera is the demo's own unless there's a saved one
+bool startCamera(const Options& options, const Demo& demo, App& app) {
+    demo.startCamera(app.orbit, app.frame.camera);
+    if (options.camera.empty()) return true;
+    sf::CameraPreset preset;
+    if (!sf::loadPreset(options.camera, preset)) {
+        std::fprintf(stderr, "can't read a camera from %s\n", options.camera.c_str());
+        return false;
+    }
+    app.frame.camera = preset.camera;
+    app.orbit.distance = preset.orbitDistance;
+    return true;
+}
+
+bool drawImage(const Options& options, sf::ShaderCompiler& compiler, App& app, sf::Device& device,
+               sf::Image* out) {
+    const std::unique_ptr<Demo> demo = makeDemo(options.demo);
+    HeadlessDemo headless;
+    const bool ok = headless.init(device, *demo, compiler, kWidth, kHeight) == sf::Result::Ok &&
+                    options.params.checkNames(headless.programs()) &&
+                    startCamera(options, *demo, app) &&
+                    headless.drawImage(device, app.frame, options.params, out) == sf::Result::Ok;
+    headless.shutdown(device);
+    return ok;
+}
+
+bool writeImages(const Panes& panes, const Options& options, sf::ShaderCompiler& compiler,
+                 App& app) {
+    if (!options.difference.empty() && panes.size() < 2) {
+        std::fprintf(stderr, "--difference needs two backends\n");
+        return false;
+    }
+    sf::Image first;
     for (const auto& pane : panes) {
-        if (!pane->renderImage(options.demo, frame, kWidth, kHeight,
-                               imagePath(options.image, *pane, panes.size() > 1))) {
+        sf::Image image;
+        app.frame = {};
+        app.frame.number = options.frame;
+        if (!drawImage(options, compiler, app, pane->device(), &image)) return false;
+        if (!options.image.empty() &&
+            !saveImage(imagePath(options.image, *pane, panes.size() > 1), image)) {
             return false;
         }
+        if (first.rgba.empty()) {
+            first = std::move(image);
+            continue;
+        }
+        if (options.difference.empty()) continue;
+        sf::Image heat;
+        const sf::CompareResult result = sf::compareImages(first, image, {}, &heat);
+        const std::string names =
+            std::string(backendName(panes[0]->backend())) + " and " + backendName(pane->backend());
+        std::printf("%s\n", describeDifference(result, uint64_t{kWidth} * kHeight, names).c_str());
+        if (!saveImage(imagePath(options.difference, *pane, panes.size() > 2), heat)) return false;
     }
     return true;
+}
+
+bool startTiming(App& app, const Panes& panes, sf::ShaderCompiler& compiler, bool demoCamera) {
+    TimingSetup setup;
+    setup.demo = app.demo;
+    setup.camera = app.frame.camera;
+    setup.demoCamera = demoCamera;
+    setup.params = app.params;
+    setup.width = kWidth;
+    setup.height = kHeight;
+    setup.frames = app.timedFrames;
+    std::vector<sf::Device*> devices;
+    devices.reserve(panes.size());
+    for (const auto& pane : panes) devices.push_back(&pane->device());
+    if (app.timing.start(devices, compiler, setup)) return true;
+    std::fprintf(stderr, "can't time this demo\n");
+    return false;
+}
+
+bool writeTimes(const Panes& panes, const Options& options, sf::ShaderCompiler& compiler,
+                App& app) {
+    if (!options.camera.empty() && !startCamera(options, *makeDemo(options.demo), app)) {
+        return false;
+    }
+    if (!startTiming(app, panes, compiler, options.camera.empty())) return false;
+    constexpr double kNoRush = 1000.0;
+    while (app.timing.step(kNoRush)) waitForBrowser();
+    if (app.timing.failed()) return false;
+    const TimingReport& report = app.timing.report();
+    printTimes(report);
+    return saveCsv(options.times, report) &&
+           saveGraph(withoutExtension(options.times) + ".svg", report);
 }
 
 Rect paneRect(SDL_Window* window, size_t index, size_t count) {
@@ -192,7 +217,6 @@ bool startDemo(App& app, const Panes& panes, const std::string& name) {
     app.demo.name = name;
     app.orbit = {};
     app.frame = {};
-    app.params = {};
     bool started = false;
     for (const auto& pane : panes) {
         if (!pane->setDemo(app.demo)) {
@@ -206,92 +230,113 @@ bool startDemo(App& app, const Panes& panes, const std::string& name) {
     return started;
 }
 
-void drawTimeRow(const char* name, const Panes& panes, double (*time)(const Pane&, const char*)) {
-    ImGui::TableNextColumn();
-    ImGui::TextUnformatted(name);
-    for (const auto& pane : panes) {
-        ImGui::TableNextColumn();
-        ImGui::Text("%.3f", time(*pane, name));
+// compares the last pictures that arrived, then asks for the next ones
+void updateDifference(App& app, const Panes& panes) {
+    if (!app.showsDifference || panes.size() < 2) {
+        app.difference.clear();
+        return;
     }
+    const bool waiting = std::any_of(panes.begin(), panes.end(),
+                                     [](const auto& pane) { return pane->isCapturing(); });
+    const sf::Image* first = panes[0]->captured(app.capture);
+    for (size_t i = 1; i < panes.size(); ++i) {
+        const sf::Image* other = panes[i]->captured(app.capture);
+        if (!waiting && first && other) app.difference.update(i, *first, *other);
+        app.difference.draw(i, panes[i]->rect(),
+                            std::string(backendName(panes[0]->backend())) + " and " +
+                                backendName(panes[i]->backend()));
+    }
+    if (!waiting) ++app.capture;
 }
 
-double passTime(const Pane& pane, const char* name) {
-    for (const PassTime& pass : pane.gpuTimer().passes()) {
-        if (pass.name == name) return pass.milliseconds;
-    }
-    return 0.0;
-}
-
-void drawTimes(const Panes& panes) {
-    if (!ImGui::BeginTable("times", static_cast<int>(panes.size()) + 1)) return;
-    ImGui::TableSetupColumn("ms per frame");
-    for (const auto& pane : panes) ImGui::TableSetupColumn(backendName(pane->backend()));
-    ImGui::TableHeadersRow();
-    drawTimeRow("CPU", panes, [](const Pane& pane, const char*) { return pane.cpuMilliseconds(); });
-    drawTimeRow("GPU", panes,
-                [](const Pane& pane, const char*) { return pane.gpuTimer().total(); });
-    const std::vector<PassTime>& passes = panes[0]->gpuTimer().passes();
-    if (passes.size() > 1) {
-        for (const PassTime& pass : passes) drawTimeRow(pass.name.c_str(), panes, passTime);
-    }
-    ImGui::EndTable();
-}
-
-void drawPanel(App& app, const Panes& panes) {
-    ImGui::SetNextWindowPos({10, 10}, ImGuiCond_FirstUseEver);
-    ImGui::Begin("SameFrame", nullptr, ImGuiWindowFlags_AlwaysAutoResize);
-    if (ImGui::BeginCombo("demo", app.demo.name.c_str())) {
-        for (const char* name : demoNames()) {
-            if (ImGui::Selectable(name, app.demo.name == name)) startDemo(app, panes, name);
-        }
-        ImGui::EndCombo();
-    }
-    if (ImGui::Button("Restart")) app.frame.number = 0;
-    drawTimes(panes);
-    app.params.drawUi();
-    std::string last;
-    for (const auto& pane : panes) {
-        const std::string messages = pane->messages();
-        // a broken shader usually says the same thing for every backend
-        if (messages.empty() || messages == last) continue;
-        last = messages;
-        ImGui::SeparatorText(backendName(pane->backend()));
-        ImGui::TextUnformatted(messages.c_str());
-    }
-    ImGui::End();
-}
-
-bool drawPanes(const Panes& panes, const App& app) {
+bool drawPanes(const Panes& panes, const App& app, bool capture) {
     bool ok = true;
+    PaneFrame frame = {app.frame, app.params, app.ui};
     for (size_t i = 0; i < panes.size(); ++i) {
         const Rect rect = paneRect(app.window, i, panes.size());
         if (rect != panes[i]->rect()) ok = panes[i]->move(rect) && ok;
+        if (!app.showsDifference || panes.size() < 2) continue;
+        // panes can be a pixel apart in width, so use the narrowest
+        frame.offscreenWidth = i == 0 ? rect.width : std::min(frame.offscreenWidth, rect.width);
+        frame.offscreenHeight = rect.height;
+        frame.capture = capture ? app.capture : 0;
     }
-    for (const auto& pane : panes) ok = ok && pane->draw(app.frame, app.params, app.ui);
+    for (const auto& pane : panes) ok = ok && pane->draw(frame);
     for (const auto& pane : panes) ok = pane->present() && ok;
     return ok;
 }
 
-bool runLoop(App& app, const Panes& panes, int frameLimit) {
-    for (int drawn = 0; app.running && (frameLimit == 0 || drawn < frameLimit); ++drawn) {
+// the other panes keep still, so this backend has the GPU to itself
+bool stepTiming(App& app, const Panes& panes) {
+    constexpr double kStep = 100.0;
+    Pane& last = *panes[app.timing.current()];
+    app.timing.step(kStep);
+    if (!app.timing.isActive()) {
+        app.showsTimes = app.timing.isComplete();
+        if (app.showsTimes) printTimes(app.timing.report());
+        return !app.timing.failed();
+    }
+    Pane& pane = *panes[app.timing.current()];
+    app.ui.beginFrame();
+    drawTimingProgress(app, pane);
+    app.ui.endFrame();
+    PaneFrame frame = {app.frame, app.params, app.ui};
+    frame.uiOnly = true;
+    bool ok = pane.draw(frame) && pane.present();
+    // clears the progress bar it had
+    if (&last != &pane) ok = ok && last.draw(frame) && last.present();
+    return ok;
+}
+
+bool drawFrame(App& app, const Panes& panes) {
+    app.ui.beginFrame();
+    drawPanel(app, panes);
+    const uint64_t last = app.capture;
+    updateDifference(app, panes);
+    app.ui.endFrame();
+    if (!drawPanes(panes, app, app.capture != last)) return false;
+    ++app.frame.number;
+    return true;
+}
+
+bool runLoop(App& app, const Panes& panes, const Options& options, sf::ShaderCompiler& compiler) {
+    uint32_t drawn = 0;
+    bool checked = false;
+    while (app.running && (options.frames == 0 || drawn < options.frames)) {
         SDL_Event event;
         while (SDL_PollEvent(&event)) handleEvent(app, event);
         if ((SDL_GetWindowFlags(app.window) & SDL_WINDOW_MINIMIZED) != 0) {
             SDL_WaitEventTimeout(nullptr, 100);
             continue;
         }
+        if (app.timing.isActive()) {
+            if (!stepTiming(app, panes)) return false;
+            waitForBrowser();
+            continue;
+        }
 
+        if (!options.switchTo.empty() && drawn == options.frames / 2)
+            app.nextDemo = options.switchTo;
+        if (!app.nextDemo.empty()) {
+            app.params = {};
+            startDemo(app, panes, app.nextDemo);
+            app.nextDemo.clear();
+        }
         for (const auto& pane : panes) pane->updateShaders();
         for (const auto& pane : panes) {
             if (pane->programs().count == 0) continue;
             app.params.reset(pane->programs());
+            if (!checked && !app.params.checkNames(pane->programs())) return false;
+            checked = true;
             break;
         }
-        app.ui.beginFrame();
-        drawPanel(app, panes);
-        app.ui.endFrame();
-        if (!drawPanes(panes, app)) return false;
-        ++app.frame.number;
+        if (!drawFrame(app, panes)) return false;
+        ++drawn;
+        if (app.wantsTiming) {
+            app.wantsTiming = false;
+            app.showsTimes = false;
+            startTiming(app, panes, compiler, false);
+        }
         waitForBrowser();
     }
     return true;
@@ -307,6 +352,28 @@ bool openPanes(SDL_Window* window, const Panes& panes) {
     return true;
 }
 
+bool runWindow(App& app, const Panes& panes, const Options& options, sf::ShaderCompiler& compiler) {
+    // Wayland has no child windows, so side by side goes through XWayland
+    if (panes.size() > 1) SDL_SetHint(SDL_HINT_VIDEO_DRIVER, "windows,x11");
+    if (SDL_Init(SDL_INIT_VIDEO)) {
+        app.window = SDL_CreateWindow(
+            windowTitle(panes).c_str(), static_cast<int>(kWidth), static_cast<int>(kHeight),
+            SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY | SDL_WINDOW_FILL_DOCUMENT);
+    }
+    if (!app.window) {
+        std::fprintf(stderr, "can't open a window: %s\n", SDL_GetError());
+        return false;
+    }
+    SDL_SetWindowMinimumSize(app.window, 320, 180);
+    if (!openPanes(app.window, panes) || !startDemo(app, panes, options.demo.name)) return false;
+    const auto working = std::find_if(panes.begin(), panes.end(),
+                                      [](const auto& pane) { return pane->demo() != nullptr; });
+    if (!startCamera(options, *(*working)->demo(), app)) return false;
+    app.showsDifference = options.view == View::Difference;
+    app.wantsTiming = options.view == View::Timing;
+    return app.ui.init(app.window) && runLoop(app, panes, options, compiler);
+}
+
 }
 
 int main(int argc, char** argv) {
@@ -315,30 +382,21 @@ int main(int argc, char** argv) {
 
     App app;
     app.demo = options.demo;
+    app.params = options.params;
+    app.timedFrames = !options.times.empty() && options.frames > 0 ? options.frames : kTimedFrames;
 
     sf::ShaderCompiler compiler(SAMEFRAME_SHADER_DIR);
     Panes panes;
     bool ok = createPanes(options, compiler, &panes);
-    if (ok && !options.image.empty()) {
-        makeDemo(options.demo)->startCamera(app.orbit, app.frame.camera);
-        ok = writeImages(panes, options, app.frame);
+    if (ok && options.needsWindow()) {
+        ok = runWindow(app, panes, options, compiler);
     } else if (ok) {
-        // Wayland has no child windows, so side by side goes through XWayland
-        if (panes.size() > 1) SDL_SetHint(SDL_HINT_VIDEO_DRIVER, "windows,x11");
-        if (SDL_Init(SDL_INIT_VIDEO)) {
-            app.window = SDL_CreateWindow(
-                windowTitle(panes).c_str(), static_cast<int>(kWidth), static_cast<int>(kHeight),
-                SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY | SDL_WINDOW_FILL_DOCUMENT);
+        if (!options.image.empty() || !options.difference.empty()) {
+            ok = writeImages(panes, options, compiler, app);
         }
-        if (app.window) {
-            SDL_SetWindowMinimumSize(app.window, 320, 180);
-            ok = openPanes(app.window, panes) && startDemo(app, panes, options.demo.name) &&
-                 app.ui.init(app.window) && runLoop(app, panes, options.frames);
-        } else {
-            std::fprintf(stderr, "can't open a window: %s\n", SDL_GetError());
-            ok = false;
-        }
+        if (ok && !options.times.empty()) ok = writeTimes(panes, options, compiler, app);
     }
+    app.timing.shutdown();
     for (const auto& pane : panes) {
         pane->close();
         ok = ok && !pane->sawError();
