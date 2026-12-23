@@ -220,6 +220,7 @@ void drawPanel(App& app, const Panes& panes) {
         ImGui::SameLine();
         if (ImGui::Button("Save camera")) saveCamera(app);
     }
+    drawMessages(panes);
     if (app.demo.name == "shader") drawVerdicts(app, panes);
     drawTimes(panes);
     if (panes.size() > 1) ImGui::TextDisabled("rough, as the panes slow each other down");
@@ -234,7 +235,6 @@ void drawPanel(App& app, const Panes& panes) {
     if (panes.size() > 1) drawDifferenceOptions(app);
     app.params.drawUi();
     if (!app.saved.empty()) ImGui::TextWrapped("%s", app.saved.c_str());
-    drawMessages(panes);
     ImGui::End();
     if (app.showsTimes) drawTimingWindow(app);
 }
