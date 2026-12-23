@@ -12,8 +12,9 @@ namespace hunt {
 std::string describeProblem(const std::vector<Outcome>& outcomes);
 std::string describeOutcome(const Outcome& outcome);
 
-// who to suspect first, going by which backends got it wrong
-std::string likelyCause(const std::vector<Outcome>& outcomes);
+// who to suspect first, going by what went wrong and on which GPUs
+std::string likelyCause(const std::vector<Outcome>& outcomes,
+                        const std::vector<DeviceInfo>& devices);
 
 struct Finding {
     uint64_t seed = 0;

@@ -539,6 +539,15 @@ add_executable(shader_hunt_test tests/shader_hunt_test.cpp)
 target_link_libraries(shader_hunt_test PRIVATE shader_hunt_core)
 sameframe_options(shader_hunt_test)
 add_test(NAME shader_hunt COMMAND shader_hunt_test)
+add_executable(shader_hunt_report_test
+  tests/shader_hunt_report_test.cpp
+  tools/shader_hunt/gpu_runner.cpp
+  tools/shader_hunt/report.cpp
+  tools/shader_hunt/worker.cpp)
+target_include_directories(shader_hunt_report_test PRIVATE tests)
+target_link_libraries(shader_hunt_report_test PRIVATE shader_hunt_core sameframe_demos)
+sameframe_options(shader_hunt_report_test)
+add_test(NAME shader_hunt_report COMMAND shader_hunt_report_test)
 add_test(NAME shader_hunt_cli
   COMMAND ${CMAKE_COMMAND} -DTOOL=$<TARGET_FILE:shader_hunt>
           -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/shader_hunt_cli.cmake)

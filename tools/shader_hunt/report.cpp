@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <iterator>
 
 #include "backend.h"
 #include "worker.h"
@@ -54,8 +55,25 @@ bool isBad(const std::vector<Outcome>& outcomes, sf::Backend backend) {
     return outcome && isBad(*outcome);
 }
 
+// empty unless it went wrong before a driver could be at fault
+std::string causeBeforeDriver(const Outcome& outcome) {
+    const auto says = [&outcome](const char* text) {
+        return outcome.message.find(text) != std::string::npos;
+    };
+    if (outcome.stage == "compile") {
+        return outcome.backend == sf::Backend::D3D12
+                   ? "Slang or DXC, as it stopped before the driver saw the shader. If `slangc "
+                     "-target hlsl` goes wrong too, it's Slang."
+                   : "Slang, as it stopped before the driver saw the shader.";
+    }
+    if (says("invalid SPIR-V")) return "Slang, as its SPIR-V breaks the rules.";
+    if (says("Error while parsing WGSL")) return "Slang, as Dawn couldn't read its WGSL.";
+    return {};
+}
+
 std::string causeOfOne(const Outcome& outcome) {
-    if (outcome.stage == "compile") return "Slang, as it stopped before any driver saw the shader.";
+    std::string early = causeBeforeDriver(outcome);
+    if (!early.empty()) return early;
     switch (outcome.backend) {
         case sf::Backend::Vulkan:
             return "the Vulkan driver. Slang makes OpenGL's shader the same way, so it would "
@@ -71,6 +89,16 @@ std::string causeOfOne(const Outcome& outcome) {
         default:
             return "Slang or the driver.";
     }
+}
+
+// drivers from one company often share a shader compiler
+std::string companyOf(const Outcome& outcome, const std::vector<DeviceInfo>& devices) {
+    for (const DeviceInfo& device : devices) {
+        if (device.backend == outcome.backend) {
+            return device.adapter.substr(0, device.adapter.find(' '));
+        }
+    }
+    return {};
 }
 
 }
@@ -118,28 +146,46 @@ std::string describeOutcome(const Outcome& outcome) {
     return out;
 }
 
-std::string likelyCause(const std::vector<Outcome>& outcomes) {
-    const auto bad = static_cast<size_t>(std::count_if(
-        outcomes.begin(), outcomes.end(), [](const Outcome& outcome) { return isBad(outcome); }));
-    if (bad == 0) return "nothing, as every backend got it right.";
-    if (bad == outcomes.size() && bad > 1) {
+std::string likelyCause(const std::vector<Outcome>& outcomes,
+                        const std::vector<DeviceInfo>& devices) {
+    std::vector<Outcome> bad;
+    std::copy_if(outcomes.begin(), outcomes.end(), std::back_inserter(bad),
+                 [](const Outcome& outcome) { return isBad(outcome); });
+    if (bad.empty()) return "nothing, as every backend got it right.";
+    if (bad.size() == 1) return causeOfOne(bad.front());
+    if (bad.size() == outcomes.size()) {
         return "Slang's front end, or a mistake in this tool, as every backend went wrong.";
     }
-    const bool vulkan = isBad(outcomes, sf::Backend::Vulkan);
-    const bool opengl = isBad(outcomes, sf::Backend::OpenGL);
-    if (bad == 2 && vulkan && opengl) {
+    if (std::none_of(bad.begin(), bad.end(),
+                     [](const Outcome& outcome) { return causeBeforeDriver(outcome).empty(); })) {
+        std::string out = "more than one bug.";
+        for (const Outcome& outcome : bad) {
+            out += " " + shortName(outcome.backend) + ": " + causeBeforeDriver(outcome);
+        }
+        return out;
+    }
+    if (bad.size() == 2 && isBad(outcomes, sf::Backend::Vulkan) &&
+        isBad(outcomes, sf::Backend::OpenGL)) {
         return "Slang's SPIR-V output, as Vulkan and OpenGL share it. It could still be a driver, "
                "if both come from the same company.";
     }
-    if (bad > 1) return "Slang, as unrelated backends went wrong.";
-    return causeOfOne(*std::find_if(outcomes.begin(), outcomes.end(),
-                                    [](const Outcome& outcome) { return isBad(outcome); }));
+    const std::string company = companyOf(bad.front(), devices);
+    if (!company.empty() && std::all_of(bad.begin(), bad.end(), [&](const Outcome& outcome) {
+            return outcome.verdict == Verdict::Wrong && companyOf(outcome, devices) == company;
+        })) {
+        return "the " + company +
+               " driver or Slang, as all the wrong answers came from one company's GPU. Try it "
+               "with `SAMEFRAME_ADAPTER=\"Microsoft Basic Render Driver\"`, and if that's right, "
+               "it's probably the driver.";
+    }
+    return "Slang, as unrelated backends went wrong.";
 }
 
 std::string findingReadme(const Finding& finding) {
     std::string out = "# " + finding.problem + "\n\n";
     if (finding.unsteady) out += "**It only happened once**, so this may not be a shader bug.\n\n";
-    out += "Suspect " + likelyCause(finding.outcomes) + " That's a guess, so check it.\n\n";
+    out += "Suspect " + likelyCause(finding.outcomes, finding.devices) +
+           " That's a guess, so check it.\n\n";
     out += "| API | GPU | Driver | Result |\n| --- | --- | --- | --- |\n";
     for (const Outcome& outcome : finding.outcomes) {
         std::string gpu = "|";
