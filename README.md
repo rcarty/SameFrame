@@ -18,6 +18,8 @@ build/debug/sameframe
 
 GitHub runs the same checks on Windows and Linux after each push to `main`, on software GPUs. Set `SAMEFRAME_ADAPTER` to part of a GPU's name to pick which one the tests use.
 
+`build/debug/strict_test tests/strict` runs 43 small checks with known answers on every backend and shows them side by side. They cover maths, atomics, packing, NaN, struct layout, barriers, filtering, blending and depth. Add `--only "sin and cos"` for one check, or `--broken` to put a mistake in every shader and see that each one is caught.
+
 Each backend gets its own pane, and they all draw the same frame with the same camera. Drag with the left mouse button to orbit, drag with the right to pan, and scroll to zoom.
 
 Save a file in `shaders` while it runs and every pane picks it up. If it doesn't compile, the panel shows why and the last good one stays. Values in a shader's `params` buffer become sliders, set up with `[Range(min, max, default)]` and `[Color(r, g, b)]` as in [cube.slang](shaders/cube.slang). The panel also times each backend. Use the release preset for real numbers, as other builds check for mistakes too.

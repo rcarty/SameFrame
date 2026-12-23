@@ -315,6 +315,34 @@ add_executable(bindless_test tests/bindless_test.cpp tests/gpu_sort/sort_harness
 target_link_libraries(bindless_test PRIVATE sameframe_demos)
 sameframe_options(bindless_test)
 
+add_library(sameframe_compare STATIC src/compare/numbers.cpp src/compare/numbers.h)
+target_include_directories(sameframe_compare PUBLIC src)
+sameframe_options(sameframe_compare)
+
+add_executable(numbers_test tests/numbers_test.cpp)
+target_link_libraries(numbers_test PRIVATE sameframe_compare)
+sameframe_options(numbers_test)
+add_test(NAME numbers COMMAND numbers_test)
+
+add_executable(strict_test
+  tests/strict/check.cpp
+  tests/strict/check.h
+  tests/strict/draw_tests.cpp
+  tests/strict/float_tests.cpp
+  tests/strict/gpu.cpp
+  tests/strict/gpu.h
+  tests/strict/integer_tests.cpp
+  tests/strict/layout_tests.cpp
+  tests/strict/main.cpp
+  tests/strict/memory_tests.cpp
+  tests/strict/tests.h
+  tests/strict/texture_tests.cpp
+  tests/strict/values.cpp
+  tests/strict/values.h)
+target_include_directories(strict_test PRIVATE tests)
+target_link_libraries(strict_test PRIVATE sameframe_demos sameframe_compare)
+sameframe_options(strict_test)
+
 add_executable(ui_test tests/ui_test.cpp)
 target_link_libraries(ui_test PRIVATE sameframe_demos)
 target_compile_definitions(ui_test PRIVATE SDL_MAIN_HANDLED)
@@ -349,6 +377,10 @@ foreach(backend IN LISTS SAMEFRAME_BACKENDS)
   endforeach()
   add_test(NAME bindless_${backend} COMMAND bindless_test "${CMAKE_SOURCE_DIR}/tests" ${backend})
   set_tests_properties(bindless_${backend} PROPERTIES SKIP_RETURN_CODE 77)
+  add_test(NAME strict_${backend} COMMAND strict_test "${CMAKE_SOURCE_DIR}/tests/strict" ${backend})
+  add_test(NAME strict_broken_${backend}
+    COMMAND strict_test "${CMAKE_SOURCE_DIR}/tests/strict" --broken ${backend})
+  set_tests_properties(strict_${backend} strict_broken_${backend} PROPERTIES SKIP_RETURN_CODE 77)
 endforeach()
 
 add_executable(access_tracker_test tests/access_tracker_test.cpp)
