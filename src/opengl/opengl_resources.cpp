@@ -345,8 +345,8 @@ Result OpenglDevice::createProgram(const char* name, Span<const Stage> stages,
     std::vector<std::string> sources(stages.count);
     for (size_t i = 0; i < stages.count; ++i) {
         std::string error;
-        if (translateShader(*stages[i].shader, stages[i].stage, isNvidia_, &out->slots, &sources[i],
-                            &error)) {
+        if (translateShader(*stages[i].shader, stages[i].stage, glslOptions_, &out->slots,
+                            &sources[i], &error)) {
             continue;
         }
         log(LogLevel::Error, "can't turn shader \"%s\" into GLSL: %s", stages[i].shader->entryPoint,

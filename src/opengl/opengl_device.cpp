@@ -14,6 +14,16 @@ const char* text(GLenum name) {
     return found ? reinterpret_cast<const char*>(found) : "";
 }
 
+bool hasExtension(const char* name) {
+    GLint count = 0;
+    glGetIntegerv(GL_NUM_EXTENSIONS, &count);
+    for (GLuint i = 0; i < static_cast<GLuint>(count); ++i) {
+        const GLubyte* found = glGetStringi(GL_EXTENSIONS, i);
+        if (found && std::strcmp(reinterpret_cast<const char*>(found), name) == 0) return true;
+    }
+    return false;
+}
+
 uint32_t limit(GLenum name) {
     GLint value = 0;
     glGetIntegerv(name, &value);
@@ -128,7 +138,8 @@ Result OpenglDevice::start(const DeviceDesc& desc) {
         return Result::Unsupported;
     }
     validates_ = desc.nativeValidation;
-    isNvidia_ = std::strstr(text(GL_VENDOR), "NVIDIA") != nullptr;
+    glslOptions_.isNvidia = std::strstr(text(GL_VENDOR), "NVIDIA") != nullptr;
+    glslOptions_.hasShadowLod = hasExtension(kShadowLod);
     if (validates_) {
         glEnable(GL_DEBUG_OUTPUT);
         glEnable(GL_DEBUG_OUTPUT_SYNCHRONOUS);

@@ -46,16 +46,19 @@ public:
     Translator(const Translator&) = delete;
     Translator& operator=(const Translator&) = delete;
 
-    bool run(const std::vector<SpvId>& code, bool isNvidia, std::string* glsl) {
+    bool run(const std::vector<SpvId>& code, const GlslOptions& options, std::string* glsl) {
         const char* text = nullptr;
         if (!load(code) || !combineSamplers() || !numberResources() ||
-            spvc_compiler_add_header_line(compiler_, isNvidia ? kNvidiaFixes : "") !=
+            // without it, level 0 of a shadow map array becomes textureGrad(), which is slow
+            (options.hasShadowLod &&
+             spvc_compiler_require_extension(compiler_, kShadowLod) != SPVC_SUCCESS) ||
+            spvc_compiler_add_header_line(compiler_, options.isNvidia ? kNvidiaFixes : "") !=
                 SPVC_SUCCESS ||
             spvc_compiler_compile(compiler_, &text) != SPVC_SUCCESS) {
             return false;
         }
         *glsl = text;
-        if (isNvidia) useSignedCasts(glsl);
+        if (options.isNvidia) useSignedCasts(glsl);
         return true;
     }
 
@@ -179,7 +182,7 @@ private:
 
 }
 
-bool translateShader(const ShaderCode& shader, ShaderStage stage, bool isNvidia,
+bool translateShader(const ShaderCode& shader, ShaderStage stage, const GlslOptions& options,
                      std::vector<OpenglSlot>* slots, std::string* glsl, std::string* error) {
     if (shader.code.count == 0 || shader.code.count % sizeof(SpvId) != 0) {
         *error = "it has no SPIR-V";
@@ -188,7 +191,7 @@ bool translateShader(const ShaderCode& shader, ShaderStage stage, bool isNvidia,
     std::vector<SpvId> code(shader.code.count / sizeof(SpvId));
     std::memcpy(code.data(), shader.code.data, shader.code.count);
     Translator translator(stage, slots);
-    if (translator.run(code, isNvidia, glsl)) return true;
+    if (translator.run(code, options, glsl)) return true;
     *error = translator.error();
     return false;
 }

@@ -23,6 +23,7 @@ namespace sameframe {
 constexpr uint32_t kFramesInFlight = 2;
 constexpr uint32_t kMaxDynamicOffsets = 8;
 constexpr uint32_t kMaxVertexBuffers = 8;
+constexpr const char* kShadowLod = "GL_EXT_texture_shadow_lod";
 
 struct OpenglFormat {
     GLenum internal = 0;  // 0 if textures can't use it
@@ -124,8 +125,14 @@ GLenum toOpengl(CompareOp op);
 GLenum toOpengl(TextureKind kind);
 bool isInteger(Format format);
 
+// what the driver needs from the GLSL
+struct GlslOptions {
+    bool isNvidia = false;
+    bool hasShadowLod = false;
+};
+
 // adds the slots it uses, and shares numbers with those already there
-bool translateShader(const ShaderCode& shader, ShaderStage stage, bool isNvidia,
+bool translateShader(const ShaderCode& shader, ShaderStage stage, const GlslOptions& options,
                      std::vector<OpenglSlot>* slots, std::string* glsl, std::string* error);
 
 // what the recorded commands have set so far
@@ -401,7 +408,7 @@ private:
     void* logUser_ = nullptr;
     Caps caps_;
     bool validates_ = false;
-    bool isNvidia_ = false;
+    GlslOptions glslOptions_;
 
     std::thread thread_;
     mutable std::mutex jobMutex_;
