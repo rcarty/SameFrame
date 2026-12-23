@@ -4,11 +4,30 @@
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include <windows.h>
+#elif defined(__EMSCRIPTEN__)
+#include <emscripten.h>
 #elif defined(__linux__)
 #include <X11/Xlib.h>
 #endif
 
 namespace sf = sameframe;
+
+#if defined(__EMSCRIPTEN__)
+
+EM_ASYNC_JS(void, nextAnimationFrame, (), { await new Promise(requestAnimationFrame); });
+
+void waitForBrowser() { nextAnimationFrame(); }
+
+bool nativeWindow(SDL_Window* window, sf::NativeWindow* out) {
+    out->kind = sf::NativeWindow::Kind::Canvas;
+    out->canvasSelector = SDL_GetStringProperty(
+        SDL_GetWindowProperties(window), SDL_PROP_WINDOW_EMSCRIPTEN_CANVAS_ID_STRING, nullptr);
+    return out->canvasSelector != nullptr;
+}
+
+#else
+
+void waitForBrowser() {}
 
 bool nativeWindow(SDL_Window* window, sf::NativeWindow* out) {
     const SDL_PropertiesID properties = SDL_GetWindowProperties(window);
@@ -33,6 +52,8 @@ bool nativeWindow(SDL_Window* window, sf::NativeWindow* out) {
     out->kind = sf::NativeWindow::Kind::Xlib;
     return out->xlibWindow != 0;
 }
+
+#endif
 
 #if defined(_WIN32)
 

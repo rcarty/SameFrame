@@ -19,6 +19,9 @@ struct Rect {
     bool operator!=(const Rect& o) const { return !(*this == o); }
 };
 
+// a browser only shows a frame once the page gets control back, and does nothing elsewhere
+void waitForBrowser();
+
 bool nativeWindow(SDL_Window* window, sameframe::NativeWindow* out);
 
 // child windows let the mouse through to the main window, and only work on Win32 and X11

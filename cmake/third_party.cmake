@@ -37,7 +37,10 @@ FetchContent_Declare(imgui
   GIT_SHALLOW ON
   SYSTEM)
 
-FetchContent_MakeAvailable(sdl3 vulkan_headers volk vma imgui)
+FetchContent_MakeAvailable(sdl3 imgui)
+if(NOT EMSCRIPTEN)
+  FetchContent_MakeAvailable(vulkan_headers volk vma)
+endif()
 
 if(WIN32)
   # a nuget package is a zip

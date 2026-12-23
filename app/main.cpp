@@ -172,7 +172,9 @@ void moveCamera(App& app, const SDL_Event& event) {
 void handleEvent(App& app, const SDL_Event& event) {
     if (event.type == SDL_EVENT_QUIT) app.running = false;
     if (app.ui.handleEvent(event)) return;
+#if !defined(__EMSCRIPTEN__)
     if (event.type == SDL_EVENT_KEY_DOWN && event.key.key == SDLK_ESCAPE) app.running = false;
+#endif
     moveCamera(app, event);
 }
 
@@ -290,6 +292,7 @@ bool runLoop(App& app, const Panes& panes, int frameLimit) {
         app.ui.endFrame();
         if (!drawPanes(panes, app)) return false;
         ++app.frame.number;
+        waitForBrowser();
     }
     return true;
 }
@@ -323,9 +326,9 @@ int main(int argc, char** argv) {
         // Wayland has no child windows, so side by side goes through XWayland
         if (panes.size() > 1) SDL_SetHint(SDL_HINT_VIDEO_DRIVER, "windows,x11");
         if (SDL_Init(SDL_INIT_VIDEO)) {
-            app.window = SDL_CreateWindow(windowTitle(panes).c_str(), static_cast<int>(kWidth),
-                                          static_cast<int>(kHeight),
-                                          SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY);
+            app.window = SDL_CreateWindow(
+                windowTitle(panes).c_str(), static_cast<int>(kWidth), static_cast<int>(kHeight),
+                SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY | SDL_WINDOW_FILL_DOCUMENT);
         }
         if (app.window) {
             SDL_SetWindowMinimumSize(app.window, 320, 180);

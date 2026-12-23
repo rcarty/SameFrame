@@ -1,3 +1,4 @@
+import push_matrix;
 import ui;
 
 struct Params
@@ -16,7 +17,7 @@ ParameterBlock<Cubes> cubes;
 
 struct Push
 {
-    float4x4 clipFromGrid;
+    PushMatrix clipFromGrid;
 };
 
 [[vk::push_constant]] ConstantBuffer<Push> push;
@@ -45,7 +46,7 @@ VertexOutput vertexMain(uint id : SV_VertexID, uint instance : SV_InstanceID)
     Params params = cubes.params;
     float light = lerp(1.0, dot(normal, float3(0.3, 0.8, 0.5)), params.shading);
     VertexOutput output;
-    output.position = mul(push.clipFromGrid, float4((cell - 1.0) * params.spacing + local * params.size, 1));
+    output.position = push.clipFromGrid.transform(float4((cell - 1.0) * params.spacing + local * params.size, 1));
     output.color = (0.15 + 0.4 * cell) * light * params.tint;
     return output;
 }

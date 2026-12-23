@@ -55,7 +55,10 @@ ParameterBlock<Material> material;
 
 struct Push
 {
-    float4 worldFromLocal[3];  // rows
+    // rows, as browsers don't allow an array here
+    float4 worldX;
+    float4 worldY;
+    float4 worldZ;
 };
 
 [[vk::push_constant]] ConstantBuffer<Push> push;
@@ -81,9 +84,9 @@ struct VertexOutput
 VertexOutput vertexMain(VertexInput input)
 {
     float4 local = float4(input.position, 1);
-    float3 x = push.worldFromLocal[0].xyz;
-    float3 y = push.worldFromLocal[1].xyz;
-    float3 z = push.worldFromLocal[2].xyz;
+    float3 x = push.worldX.xyz;
+    float3 y = push.worldY.xyz;
+    float3 z = push.worldZ.xyz;
     // the inverse transpose without its scale, so uneven scales keep normals right
     float3 cofactorX = cross(y, z);
     float3 cofactorY = cross(z, x);
@@ -91,8 +94,7 @@ VertexOutput vertexMain(VertexInput input)
     float mirror = dot(x, cofactorX) < 0 ? -1.0 : 1.0;
 
     VertexOutput output;
-    output.world = float3(dot(push.worldFromLocal[0], local), dot(push.worldFromLocal[1], local),
-                          dot(push.worldFromLocal[2], local));
+    output.world = float3(dot(push.worldX, local), dot(push.worldY, local), dot(push.worldZ, local));
     output.position = mul(scene.view.clipFromWorld, float4(output.world, 1));
     output.normal = mirror * float3(dot(cofactorX, input.normal), dot(cofactorY, input.normal),
                                     dot(cofactorZ, input.normal));

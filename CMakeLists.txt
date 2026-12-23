@@ -12,7 +12,11 @@ string(REPLACE "/EHsc" "" CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS}")
 option(SAMEFRAME_ASAN "Build with AddressSanitizer" OFF)
 option(SAMEFRAME_WEBGPU "Build the WebGPU backend, downloads a prebuilt Dawn" ON)
 
-set(SAMEFRAME_BACKENDS vulkan)
+if(EMSCRIPTEN)
+  set(SAMEFRAME_BACKENDS)
+else()
+  set(SAMEFRAME_BACKENDS vulkan)
+endif()
 if(WIN32)
   list(APPEND SAMEFRAME_BACKENDS d3d12)
 endif()
@@ -60,10 +64,6 @@ add_executable(image_compare tools/image_compare/main.cpp)
 target_link_libraries(image_compare PRIVATE sameframe_image)
 sameframe_options(image_compare)
 
-add_library(sameframe_vma STATIC src/vulkan/vma.cpp)
-target_link_libraries(sameframe_vma PUBLIC volk::volk_headers GPUOpen::VulkanMemoryAllocator Vulkan::Headers)
-target_compile_definitions(sameframe_vma PUBLIC VK_NO_PROTOTYPES)
-
 add_library(sameframe_rhi STATIC
   include/sameframe/rhi.h
   src/pool.h
@@ -71,15 +71,23 @@ add_library(sameframe_rhi STATIC
   src/validation/access_tracker.cpp
   src/validation/access_tracker.h
   src/validation/validation_device.cpp
-  src/validation/validation_device.h
-  src/vulkan/vulkan_commands.cpp
-  src/vulkan/vulkan_convert.cpp
-  src/vulkan/vulkan_device.cpp
-  src/vulkan/vulkan_internal.h
-  src/vulkan/vulkan_resources.cpp
-  src/vulkan/vulkan_surface.cpp)
+  src/validation/validation_device.h)
 target_include_directories(sameframe_rhi PUBLIC include PRIVATE src)
-target_link_libraries(sameframe_rhi PRIVATE sameframe_vma)
+if(NOT EMSCRIPTEN)
+  add_library(sameframe_vma STATIC src/vulkan/vma.cpp)
+  target_link_libraries(sameframe_vma PUBLIC volk::volk_headers GPUOpen::VulkanMemoryAllocator Vulkan::Headers)
+  target_compile_definitions(sameframe_vma PUBLIC VK_NO_PROTOTYPES)
+
+  target_sources(sameframe_rhi PRIVATE
+    src/vulkan/vulkan_commands.cpp
+    src/vulkan/vulkan_convert.cpp
+    src/vulkan/vulkan_device.cpp
+    src/vulkan/vulkan_internal.h
+    src/vulkan/vulkan_resources.cpp
+    src/vulkan/vulkan_surface.cpp)
+  target_compile_definitions(sameframe_rhi PRIVATE SAMEFRAME_VULKAN)
+  target_link_libraries(sameframe_rhi PRIVATE sameframe_vma)
+endif()
 if(SAMEFRAME_WEBGPU)
   target_sources(sameframe_rhi PRIVATE
     src/webgpu/webgpu_commands.cpp
@@ -121,8 +129,17 @@ target_include_directories(sameframe_camera PUBLIC app)
 target_include_directories(sameframe_camera SYSTEM PUBLIC third_party)
 sameframe_options(sameframe_camera)
 
-add_library(sameframe_shader STATIC src/shader/shader_compiler.cpp src/shader/shader_compiler.h)
-target_link_libraries(sameframe_shader PUBLIC sameframe_rhi PRIVATE slang::slang)
+add_library(sameframe_shader STATIC
+  src/shader/shader_compiler.h
+  src/shader/shader_program.cpp
+  src/shader/shader_program.h)
+if(EMSCRIPTEN)
+  target_sources(sameframe_shader PRIVATE src/shader/shader_compiler_web.cpp)
+else()
+  target_sources(sameframe_shader PRIVATE src/shader/shader_compiler.cpp)
+  target_link_libraries(sameframe_shader PRIVATE slang::slang)
+endif()
+target_link_libraries(sameframe_shader PUBLIC sameframe_rhi)
 target_include_directories(sameframe_shader PUBLIC src)
 sameframe_options(sameframe_shader)
 
@@ -179,7 +196,11 @@ add_library(sameframe_demos STATIC
 target_include_directories(sameframe_demos PUBLIC app src)
 target_link_libraries(sameframe_demos PUBLIC sameframe_shader sameframe_image sameframe_camera imgui
   PRIVATE gltf_libraries)
-target_compile_definitions(sameframe_demos PRIVATE SAMEFRAME_ASSET_DIR="${CMAKE_SOURCE_DIR}/assets")
+if(EMSCRIPTEN)
+  target_compile_definitions(sameframe_demos PRIVATE SAMEFRAME_ASSET_DIR="/assets")
+else()
+  target_compile_definitions(sameframe_demos PRIVATE SAMEFRAME_ASSET_DIR="${CMAKE_SOURCE_DIR}/assets")
+endif()
 sameframe_options(sameframe_demos)
 sameframe_shader(sameframe_demos shaders/gpu_sort/radix_histogram.slang radixHistogram compute)
 sameframe_shader(sameframe_demos shaders/gpu_sort/radix_scatter.slang radixScatter compute)
@@ -189,6 +210,11 @@ sameframe_shader(sameframe_demos shaders/gpu_sort/scan_add.slang scanAdd compute
 sameframe_shader(sameframe_demos shaders/gpu_sort/bitonic_local.slang bitonicLocal compute)
 sameframe_shader(sameframe_demos shaders/gpu_sort/bitonic_global.slang bitonicGlobal compute)
 
+if(EMSCRIPTEN)
+  include(cmake/web.cmake)
+  return()
+endif()
+
 add_executable(sameframe app/main.cpp app/pane.cpp app/pane.h app/window.cpp app/window.h)
 target_link_libraries(sameframe PRIVATE sameframe_demos SDL3::SDL3)
 target_compile_definitions(sameframe PRIVATE SDL_MAIN_HANDLED SAMEFRAME_SHADER_DIR="${CMAKE_SOURCE_DIR}/shaders")
@@ -197,6 +223,11 @@ if(UNIX AND NOT APPLE)
   target_link_libraries(sameframe PRIVATE X11::X11)
 endif()
 sameframe_options(sameframe)
+
+# the web build runs this to compile its shaders
+add_executable(shader_pack tools/shader_pack/main.cpp)
+target_link_libraries(shader_pack PRIVATE sameframe_shader)
+sameframe_options(shader_pack)
 
 enable_testing()
 add_library(rhi_usage OBJECT tests/rhi_usage.cpp)
@@ -279,3 +310,8 @@ add_executable(camera_test tests/camera_test.cpp)
 target_link_libraries(camera_test PRIVATE sameframe_camera)
 sameframe_options(camera_test)
 add_test(NAME camera COMMAND camera_test)
+
+add_executable(shader_program_test tests/shader_program_test.cpp)
+target_link_libraries(shader_program_test PRIVATE sameframe_shader)
+sameframe_options(shader_program_test)
+add_test(NAME shader_program COMMAND shader_program_test "${CMAKE_SOURCE_DIR}/shaders")

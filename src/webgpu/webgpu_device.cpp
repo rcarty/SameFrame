@@ -50,8 +50,11 @@ const char* backendLabel(WGPUBackendType type) {
 }
 
 std::string adapterName(const WGPUAdapterInfo& info) {
-    const std::string name = toString(info.device);
-    return name.empty() ? toString(info.description) : name;
+    std::string name = toString(info.device);
+    if (name.empty()) name = toString(info.description);
+    // browsers only say what family of GPU it is
+    if (name.empty()) name = toString(info.vendor) + " " + toString(info.architecture);
+    return name;
 }
 
 }

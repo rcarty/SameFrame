@@ -3,7 +3,9 @@
 #include <memory>
 
 #include "validation/validation_device.h"
+#if defined(SAMEFRAME_VULKAN)
 #include "vulkan/vulkan_backend.h"
+#endif
 #if defined(SAMEFRAME_D3D12)
 #include "d3d12/d3d12_backend.h"
 #endif
@@ -16,7 +18,9 @@ namespace sameframe {
 namespace {
 
 constexpr Backend kBackends[] = {
+#if defined(SAMEFRAME_VULKAN)
     Backend::Vulkan,
+#endif
 #if defined(SAMEFRAME_D3D12)
     Backend::D3D12,
 #endif
@@ -27,9 +31,11 @@ constexpr Backend kBackends[] = {
 
 void createBackendDevice(const DeviceDesc& desc, DeviceFn fn, void* user) {
     switch (desc.backend) {
+#if defined(SAMEFRAME_VULKAN)
         case Backend::Vulkan:
             createVulkanDevice(desc, fn, user);
             return;
+#endif
 #if defined(SAMEFRAME_D3D12)
         case Backend::D3D12:
             createD3D12Device(desc, fn, user);
@@ -76,9 +82,11 @@ void destroyDevice(Device* device) {
     if (!device) return;
     device = unwrapValidation(device);
     switch (device->caps().backend) {
+#if defined(SAMEFRAME_VULKAN)
         case Backend::Vulkan:
             destroyVulkanDevice(device);
             break;
+#endif
 #if defined(SAMEFRAME_D3D12)
         case Backend::D3D12:
             destroyD3D12Device(device);

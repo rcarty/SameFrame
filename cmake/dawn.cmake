@@ -1,3 +1,12 @@
+# Emscripten has its own copy of the WebGPU headers, on top of the browser's API
+if(EMSCRIPTEN)
+  add_library(webgpu_dawn INTERFACE)
+  add_library(dawn::webgpu_dawn ALIAS webgpu_dawn)
+  target_compile_options(webgpu_dawn INTERFACE --use-port=emdawnwebgpu)
+  target_link_options(webgpu_dawn INTERFACE --use-port=emdawnwebgpu)
+  return()
+endif()
+
 # prebuilt by Google, builds from July 2026 on don't link with Visual Studio 2022
 set(dawn_version 20260420.230544)
 set(dawn_commit 78a1bb0b179f2eaeb9e881f6d4bae4d545dc6518)

@@ -32,6 +32,19 @@ WebGPU runs on a prebuilt copy of Google's Dawn that CMake downloads. Leave it o
 
 glTF files can be `.gltf` or `.glb`, with PNG or JPEG textures. Animation, skins, morph targets, vertex colours, a second set of texture coordinates and compressed files aren't supported yet, and the loader says so when it skips something. `tools/make_test_scene.py` writes the test scene.
 
+## In Chrome
+
+This needs the desktop build above and [emsdk](https://emscripten.org/docs/getting_started/downloads.html) 7.0.5 or later, with its `emsdk_env` script run in the same terminal.
+
+```sh
+cmake --preset web
+cmake --build --preset web
+```
+
+Open `build/web/sameframe.html` in Chrome 150 or later. Each page is a single file, so it doesn't need a server. Shaders are compiled into it, so there's no hot reload. Options go in the address, such as `sameframe.html?demo=triangle`.
+
+`gpu_sort_test.html` sorts on the GPU and checks every answer against the CPU, and `gpu_sort_bench.html` times it.
+
 ## Licence
 
 MIT, see [LICENSE](LICENSE).

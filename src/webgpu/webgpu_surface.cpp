@@ -67,9 +67,12 @@ Result WebgpuDevice::createSurface(const SurfaceDesc& desc, SurfaceHandle* out) 
 
     WGPUSurfaceCapabilities limits = WGPU_SURFACE_CAPABILITIES_INIT;
     if (wgpuSurfaceGetCapabilities(surface.surface, adapter_, &limits) == WGPUStatus_Success) {
-        for (const Format wanted : {Format::RGBA8Unorm, Format::BGRA8Unorm}) {
-            if (contains(limits.formats, limits.formatCount, toWebgpu(wanted))) {
-                surface.format = wanted;
+        // the best one comes first
+        for (size_t i = 0; i < limits.formatCount && surface.format == Format::Unknown; ++i) {
+            if (limits.formats[i] == WGPUTextureFormat_BGRA8Unorm) {
+                surface.format = Format::BGRA8Unorm;
+            } else if (limits.formats[i] == WGPUTextureFormat_RGBA8Unorm) {
+                surface.format = Format::RGBA8Unorm;
             }
         }
         if (!desc.vsync) {

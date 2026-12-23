@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>SameFrame</title>
+<style>
+  body { margin: 0; background: #0d0d14; color: #ddd; }
+  canvas { display: block; }
+  pre { margin: 16px; font: 14px/1.5 monospace; white-space: pre-wrap; }
+</style>
+</head>
+<body>
+<pre id="log"></pre>
+<!-- SDL trips over a canvas with something after it -->
+<div><canvas id="canvas" width="0" height="0" tabindex="-1"></canvas></div>
+<script>
+  const log = document.getElementById('log');
+  function print(text) {
+    console.log(text);
+    log.textContent += text + '\n';
+  }
+  const canvas = document.getElementById('canvas');
+  canvas.addEventListener('contextmenu', (event) => event.preventDefault());
+
+  var Module = {
+    canvas,
+    print,
+    printErr: print,
+    // ?demo=triangle becomes --demo triangle, and ?sand becomes sand
+    arguments: [...new URLSearchParams(location.search)].flatMap(([key, value]) => value ? ['--' + key, value] : [key]),
+    onExit: (code) => {
+      // SDL hides the log while its window is open
+      document.body.append(log);
+      print(code === 0 ? 'Finished' : 'Stopped with exit code ' + code);
+    },
+  };
+  if (!navigator.gpu) print('This browser has no WebGPU. Try a recent Chrome.');
+  if (!WebAssembly.Suspending) print('This browser is missing JavaScript Promise Integration. Try a recent Chrome.');
+</script>
+{{{ SCRIPT }}}
+</body>
+</html>

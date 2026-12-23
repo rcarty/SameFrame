@@ -200,7 +200,18 @@ bool readGroup(slang::VariableLayoutReflection* block, ShaderStage stages, Shade
     return true;
 }
 
-bool readLayout(slang::ProgramLayout* layout, ShaderProgram* out, std::string* messages) {
+// desktop Dawn lets these through, but browsers don't
+bool holdsArray(slang::TypeReflection* type) {
+    if (type->getKind() == Kind::Array || type->getKind() == Kind::Matrix) return true;
+    if (type->getKind() != Kind::Struct) return false;
+    for (unsigned i = 0; i < type->getFieldCount(); ++i) {
+        if (holdsArray(type->getFieldByIndex(i)->getType())) return true;
+    }
+    return false;
+}
+
+bool readLayout(slang::ProgramLayout* layout, Backend backend, ShaderProgram* out,
+                std::string* messages) {
     ShaderStage stages = ShaderStage::None;
     for (unsigned i = 0; i < layout->getEntryPointCount(); ++i) {
         slang::EntryPointReflection* reflection = layout->getEntryPointByIndex(i);
@@ -224,6 +235,10 @@ bool readLayout(slang::ProgramLayout* layout, ShaderProgram* out, std::string* m
         if (type->getKind() == Kind::ParameterBlock) {
             if (!readGroup(parameter, stages, out, messages)) return false;
         } else if (type->getKind() == Kind::ConstantBuffer) {
+            if (backend == Backend::WebGPU && holdsArray(type->getElementTypeLayout()->getType())) {
+                return fail(messages, parameter->getName(),
+                            "WebGPU push constants can't hold matrices or arrays, use PushMatrix");
+            }
             out->pushConstantBytes = static_cast<uint32_t>(type->getElementTypeLayout()->getSize());
             out->pushConstantNativeSlot = parameter->getBindingIndex();
         } else {
@@ -239,20 +254,6 @@ struct ShaderCompiler::Impl {
     std::string directory;
     Slang::ComPtr<slang::IGlobalSession> global;
 };
-
-const ShaderEntryPoint* ShaderProgram::find(const char* name) const {
-    for (const ShaderEntryPoint& entry : entryPoints) {
-        if (entry.name == name) return &entry;
-    }
-    return nullptr;
-}
-
-const ShaderEntryPoint* ShaderProgram::find(ShaderStage stage) const {
-    for (const ShaderEntryPoint& entry : entryPoints) {
-        if (entry.stage == stage) return &entry;
-    }
-    return nullptr;
-}
 
 ShaderCompiler::ShaderCompiler(std::string directory) : impl_(std::make_unique<Impl>()) {
     impl_->directory = std::move(directory);
@@ -316,7 +317,7 @@ bool ShaderCompiler::compile(Backend backend, const char* name, ShaderProgram* o
     if (SLANG_FAILED(result)) return false;
 
     ShaderProgram program;
-    if (!readLayout(linked->getLayout(), &program, messages)) return false;
+    if (!readLayout(linked->getLayout(), backend, &program, messages)) return false;
     for (size_t i = 0; i < program.entryPoints.size(); ++i) {
         Slang::ComPtr<slang::IBlob> code;
         diagnostics.setNull();
