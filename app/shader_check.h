@@ -12,6 +12,8 @@
 #include "shader_params.h"
 #include "timing.h"
 
+const char* systemName();
+
 enum class Verdict : uint8_t { Identical, Close, Different, Failed };
 
 // a few pixels on an edge can land either side of it without anything being wrong
@@ -19,7 +21,7 @@ Verdict verdictOf(const sameframe::CompareResult& result, uint64_t pixels);
 
 struct CheckDevice {
     sameframe::Device* device = nullptr;
-    const std::string* lastError = nullptr;  // from its log
+    std::string* lastError = nullptr;  // from its log
 };
 
 struct CheckSetup {
@@ -51,7 +53,7 @@ struct ShaderCheck {
     bool matches() const;
 };
 
-// draws one frame of the shader demo with each device and compares them
+// draws one frame of a demo with each device and compares them
 ShaderCheck checkShader(const std::vector<CheckDevice>& devices,
                         sameframe::ShaderCompiler& compiler, const CheckSetup& setup);
 

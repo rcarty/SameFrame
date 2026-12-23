@@ -110,18 +110,6 @@ std::string oneLine(std::string text) {
     return text;
 }
 
-const char* systemName() {
-#if defined(_WIN32)
-    return "Windows";
-#elif defined(__APPLE__)
-    return "macOS";
-#elif defined(__EMSCRIPTEN__)
-    return "a browser";
-#else
-    return "Linux";
-#endif
-}
-
 // the shader and whatever it imports, laid out so that it still compiles
 bool copyShaders(const fs::path& folder, const ShaderCheck& check, std::string* mainName) {
     const std::vector<std::string>* files = nullptr;
@@ -219,6 +207,18 @@ std::string readme(const ShaderCheck& check, const std::string& shader, bool cam
 
 }
 
+const char* systemName() {
+#if defined(_WIN32)
+    return "Windows";
+#elif defined(__APPLE__)
+    return "macOS";
+#elif defined(__EMSCRIPTEN__)
+    return "a browser";
+#else
+    return "Linux";
+#endif
+}
+
 Verdict verdictOf(const sf::CompareResult& result, uint64_t pixels) {
     if (!result.sameSize) return Verdict::Different;
     if (result.pixelsDifferent == 0) return Verdict::Identical;
@@ -243,6 +243,7 @@ ShaderCheck checkShader(const std::vector<CheckDevice>& devices, sf::ShaderCompi
     for (const CheckDevice& target : devices) {
         BackendCheck& backend = check.backends.emplace_back();
         backend.caps = target.device->caps();
+        if (target.lastError) target.lastError->clear();
         draw(target, compiler, setup, &backend);
     }
     check.reference = pickReference(check.backends);

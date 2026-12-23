@@ -5,7 +5,7 @@
 #include <vector>
 
 #include "backend.h"
-#include "strict/tests.h"
+#include "strict/runner.h"
 #include "test_adapter.h"
 
 namespace sf = sameframe;
@@ -13,11 +13,6 @@ namespace sf = sameframe;
 namespace {
 
 constexpr int kSkipped = 77;
-
-struct Log {
-    int errors = 0;
-    std::string first;
-};
 
 struct Created {
     sf::Result result = sf::Result::NotReady;
@@ -38,8 +33,8 @@ struct Options {
 
 void onLog(sf::LogLevel level, const char* message, void* user) {
     if (level != sf::LogLevel::Error) return;
-    auto* log = static_cast<Log*>(user);
-    if (log->errors++ == 0) log->first = message;
+    auto* first = static_cast<std::string*>(user);
+    if (first->empty()) *first = message;
 }
 
 void onDevice(sf::Result result, sf::Device* device, void* user) {
@@ -48,37 +43,25 @@ void onDevice(sf::Result result, sf::Device* device, void* user) {
 
 std::vector<StrictTest> pickTests(const std::string& only) {
     std::vector<StrictTest> tests;
-    for (const StrictTests& group : {integerTests(), memoryTests(), floatTests(), layoutTests(),
-                                     textureTests(), drawTests()}) {
-        for (const StrictTest& test : group) {
-            if (only.empty() || only == test.name) tests.push_back(test);
-        }
+    for (const StrictTest& test : strictTests()) {
+        if (only.empty() || only == test.name) tests.push_back(test);
     }
     return tests;
 }
 
 // true if the test did what it should, which for a broken one is to fail
-bool runTest(const StrictTest& test, Gpu& gpu, Log& log, bool broken, std::string* cell) {
-    log = {};
-    gpu.clearProblem();
-    Check check;
-    test.run(gpu, check);
-    std::string trouble = gpu.problem();
-    if (trouble.empty() && log.errors != 0) trouble = log.first;
-    if (!trouble.empty()) {
-        std::fprintf(stderr, "%s: %s\n", test.name, trouble.c_str());
-        *cell = "FAILED to run";
-        return false;
+bool runTest(const StrictTest& test, Gpu& gpu, std::string& error, bool broken, std::string* cell) {
+    const StrictResult result = runStrictTest(test, gpu, error);
+    *cell = result.summary;
+    if (broken && result.status != StrictStatus::Broken && result.status != StrictStatus::Skipped) {
+        const bool caught = result.status == StrictStatus::Failed;
+        *cell = caught ? "caught" : "NOT CAUGHT";
+        return caught;
     }
-    *cell = check.summary();
-    if (broken && !check.skipped()) {
-        *cell = check.passed() ? "NOT CAUGHT" : "caught";
-        return !check.passed();
+    if (!result.problem.empty()) {
+        std::fprintf(stderr, "%s: %s\n", test.name, result.problem.c_str());
     }
-    if (!check.passed()) {
-        std::fprintf(stderr, "%s: %s\n", test.name, check.firstFailure().c_str());
-    }
-    return check.passed();
+    return result.status == StrictStatus::Passed || result.status == StrictStatus::Skipped;
 }
 
 void printTable(const std::vector<StrictTest>& tests, const std::vector<Column>& columns) {
@@ -128,17 +111,17 @@ int main(int argc, char** argv) {
     std::vector<Column> columns;
     bool ok = true;
     for (const sf::Backend backend : options.backends) {
-        Log log;
+        std::string error;
         Created created;
         sf::DeviceDesc desc;
         desc.backend = backend;
         desc.adapterName = testAdapter();
         desc.log = onLog;
-        desc.logUser = &log;
+        desc.logUser = &error;
         sf::createDevice(desc, onDevice, &created);
         if (created.result == sf::Result::Unsupported) continue;
         if (!created.device) {
-            std::fprintf(stderr, "%s: %s\n", backendName(backend), log.first.c_str());
+            std::fprintf(stderr, "%s: %s\n", backendName(backend), error.c_str());
             return 1;
         }
         const auto start = std::chrono::steady_clock::now();
@@ -148,7 +131,7 @@ int main(int argc, char** argv) {
         {
             Gpu gpu(*created.device, options.shaders, options.broken);
             for (const StrictTest& test : tests) {
-                ok = runTest(test, gpu, log, options.broken, &column.cells.emplace_back()) && ok;
+                ok = runTest(test, gpu, error, options.broken, &column.cells.emplace_back()) && ok;
             }
         }
         sf::destroyDevice(created.device);

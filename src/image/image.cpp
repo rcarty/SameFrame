@@ -61,6 +61,21 @@ bool loadPng(const char* path, Image* out, std::string* error) {
     return ok;
 }
 
+bool encodePng(const Image& image, std::vector<uint8_t>* out) {
+    std::vector<uint8_t> rgb;
+    rgb.reserve(image.rgba.size() / 4 * 3);
+    for (size_t i = 0; i + 3 < image.rgba.size(); i += 4) {
+        rgb.insert(rgb.end(), &image.rgba[i], &image.rgba[i] + 3);
+    }
+    if (rgb.empty() || rgb.size() != size_t{image.width} * image.height * 3) return false;
+    unsigned char* bytes = nullptr;
+    size_t size = 0;
+    const unsigned code = lodepng_encode24(&bytes, &size, rgb.data(), image.width, image.height);
+    if (!code) out->assign(bytes, bytes + size);
+    std::free(bytes);
+    return !code;
+}
+
 bool savePng(const char* path, const Image& image, std::string* error) {
     if (image.rgba.empty() || image.rgba.size() != size_t{image.width} * image.height * 4)
         return fail(error, path, "image size doesn't match its pixels");

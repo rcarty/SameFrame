@@ -60,6 +60,13 @@ bool parseShader(const std::string& text, DemoOptions* out) {
     return false;
 }
 
+bool parseReport(const std::string& text, std::string* out) {
+    *out = text;
+    if (std::filesystem::path(text).extension() == ".html") return true;
+    std::fprintf(stderr, "--report needs a .html file\n");
+    return false;
+}
+
 bool parseSize(const std::string& text, Options* out) {
     constexpr uint32_t kMost = 8192;
     const size_t cross = std::min(text.find('x'), text.size());
@@ -89,6 +96,7 @@ bool parseOption(const std::string& name, const std::string& value, Options* out
     }
     if (name == "--demo") return parseDemo(value, &out->demo.name);
     if (name == "--shader") return parseShader(value, &out->demo);
+    if (name == "--report") return parseReport(value, &out->report);
     if (name == "--size") return parseSize(value, out);
     if (name == "--switch-to") return parseDemo(value, &out->switchTo);
     if (name == "--backend") return parseBackends(value, &out->backends);
@@ -111,25 +119,28 @@ void printUsage() {
                  "  --adapter name\n"
                  "  --demo name             one of:");
     for (const DemoInfo& demo : demoInfos()) std::fprintf(stderr, " %s", demo.name);
-    std::fprintf(stderr,
-                 "\n"
-                 "  --scene file.glb        a .glb or .gltf for the gltf demo\n"
-                 "  --shader file.slang     draws a shader of your own\n"
-                 "  --camera file.txt       a camera saved from the panel\n"
-                 "  --set name=value        starts a slider there, colours are r,g,b\n"
-                 "in a window:\n"
-                 "  --view picture|difference|timing\n"
-                 "  --frames n              quits after this many\n"
-                 "  --switch-to demo        changes demo halfway through --frames\n"
-                 "without a window:\n"
-                 "  --image out.png         one picture per backend\n"
-                 "  --difference out.png    how each backend differs from the first\n"
-                 "  --check folder          says if your --shader matches on every backend, and\n"
-                 "                          saves a test case to the folder if it doesn't\n"
-                 "  --frame n               which frame those three draw\n"
-                 "  --size 1280x720         how big, for all of these\n"
-                 "  --time out.csv          times one backend at a time, and draws out.svg\n"
-                 "  --frames n              how many frames to time\n");
+    std::fprintf(
+        stderr,
+        "\n"
+        "  --scene file.glb        a .glb or .gltf for the gltf demo\n"
+        "  --shader file.slang     draws a shader of your own\n"
+        "  --camera file.txt       a camera saved from the panel\n"
+        "  --set name=value        starts a slider there, colours are r,g,b\n"
+        "in a window:\n"
+        "  --view picture|difference|timing\n"
+        "  --frames n              quits after this many\n"
+        "  --switch-to demo        changes demo halfway through --frames\n"
+        "without a window:\n"
+        "  --image out.png         one picture per backend\n"
+        "  --difference out.png    how each backend differs from the first\n"
+        "  --check folder          says if your --shader matches on every backend, and\n"
+        "                          saves a test case to the folder if it doesn't\n"
+        "  --report out.html       tests and times this GPU on every backend, as a page you\n"
+        "                          can share, with its numbers in out.json\n"
+        "  --frame n               which frame the first three draw\n"
+        "  --size 1280x720         how big, for all of these\n"
+        "  --time out.csv          times one backend at a time, and draws out.svg\n"
+        "  --frames n              how many frames to time\n");
 }
 
 }

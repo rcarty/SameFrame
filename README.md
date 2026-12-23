@@ -78,6 +78,16 @@ sameframe --time times.csv                   # every time measured, and a graph 
 
 `image_compare a.png b.png --heat-map diff.png` compares any two images.
 
+### GPU reports
+
+```sh
+sameframe --report gpu.html
+```
+
+This runs the strict tests and every demo on each backend, one at a time, and takes a few minutes. The page has your GPU and driver versions, which backends agree, pictures and timings. It's one file that works offline, so you can send it to someone. `gpu.json` has the same numbers for other programs to read, without the pictures.
+
+Nothing is uploaded, and neither file has your name or folders in it. Use the release preset, so the times are real. If a driver crashes, the report still has everything up to then.
+
 WebGPU runs on a prebuilt copy of Google's Dawn that CMake downloads. Leave it out with `-DSAMEFRAME_WEBGPU=OFF`.
 
 glTF files can be `.gltf` or `.glb`, with PNG or JPEG textures. Animation, skins, morph targets, vertex colours, a second set of texture coordinates and compressed files aren't supported yet, and the loader says so when it skips something. `tools/make_test_scene.py` writes the test scene.

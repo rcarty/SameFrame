@@ -348,7 +348,7 @@ target_link_libraries(numbers_test PRIVATE sameframe_compare)
 sameframe_options(numbers_test)
 add_test(NAME numbers COMMAND numbers_test)
 
-add_executable(strict_test
+add_library(sameframe_strict STATIC
   tests/strict/check.cpp
   tests/strict/check.h
   tests/strict/draw_tests.cpp
@@ -357,15 +357,42 @@ add_executable(strict_test
   tests/strict/gpu.h
   tests/strict/integer_tests.cpp
   tests/strict/layout_tests.cpp
-  tests/strict/main.cpp
   tests/strict/memory_tests.cpp
+  tests/strict/runner.cpp
+  tests/strict/runner.h
   tests/strict/tests.h
   tests/strict/texture_tests.cpp
   tests/strict/values.cpp
   tests/strict/values.h)
-target_include_directories(strict_test PRIVATE tests)
-target_link_libraries(strict_test PRIVATE sameframe_demos sameframe_compare)
+target_include_directories(sameframe_strict PUBLIC tests)
+target_link_libraries(sameframe_strict PUBLIC sameframe_demos sameframe_compare)
+sameframe_options(sameframe_strict)
+
+add_executable(strict_test tests/strict/main.cpp)
+target_link_libraries(strict_test PRIVATE sameframe_strict)
 sameframe_options(strict_test)
+
+# looks at git on every build, but only rewrites the header if the commit changed
+add_custom_target(sameframe_version
+  COMMAND ${CMAKE_COMMAND} -DOUTPUT=${CMAKE_BINARY_DIR}/version/version.h
+          -P ${CMAKE_SOURCE_DIR}/cmake/version.cmake
+  WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
+  BYPRODUCTS ${CMAKE_BINARY_DIR}/version/version.h
+  VERBATIM)
+
+add_library(sameframe_report STATIC app/report.cpp app/report.h app/private_paths.cpp app/private_paths.h)
+add_dependencies(sameframe_report sameframe_version)
+target_include_directories(sameframe_report PRIVATE ${CMAKE_BINARY_DIR}/version)
+target_compile_definitions(sameframe_report PRIVATE SAMEFRAME_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
+target_link_libraries(sameframe_report PUBLIC sameframe_strict)
+sameframe_options(sameframe_report)
+target_link_libraries(sameframe PRIVATE sameframe_report)
+
+add_executable(report_test tests/report_test.cpp)
+target_link_libraries(report_test PRIVATE sameframe_report)
+sameframe_options(report_test)
+add_test(NAME report COMMAND report_test "${CMAKE_SOURCE_DIR}/shaders")
+set_tests_properties(report PROPERTIES SKIP_RETURN_CODE 77)
 
 add_executable(ray_query_test tests/ray_query_test.cpp tests/gpu_sort/sort_harness.cpp)
 target_link_libraries(ray_query_test PRIVATE sameframe_demos)

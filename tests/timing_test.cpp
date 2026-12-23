@@ -89,6 +89,7 @@ void testRun(const std::vector<sf::Device*>& devices, const char* shaderDir) {
     setup.width = 64;
     setup.height = 64;
     setup.frames = kFrames;
+    setup.warmUp = std::chrono::milliseconds(20);
     TimingRun run;
     check(run.start(devices, compiler, setup), "start");
     std::vector<size_t> order;

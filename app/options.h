@@ -15,6 +15,7 @@ struct Options {
     std::string difference;
     std::string times;
     std::string check;
+    std::string report;
     std::string adapter;
     std::string camera;
     std::string switchTo;
@@ -28,7 +29,8 @@ struct Options {
     uint32_t height = 720;
 
     bool needsWindow() const {
-        return image.empty() && difference.empty() && times.empty() && check.empty();
+        return image.empty() && difference.empty() && times.empty() && check.empty() &&
+               report.empty();
     }
 };
 

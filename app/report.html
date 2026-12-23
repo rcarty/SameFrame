@@ -1,0 +1,353 @@
+<!DOCTYPE html>
+<html lang="en-GB">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<!-- everything is in this file, so it never needs to load anything -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+<title>SameFrame GPU report</title>
+<style>
+:root {
+  color-scheme: light dark;
+  --back: #fff; --panel: #f5f6f7; --line: #dfe2e5; --text: #191b1e; --quiet: #5c636b;
+  --good: #14753c; --bad: #b3261e; --warn: #875300; --link: #1a5fb4;
+  --Vulkan: #257de0; --D3D12: #f47230; --WebGPU: #00b894; --Metal: #f2a600;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --back: #191919; --panel: #222426; --line: #383b3f; --text: #efefef; --quiet: #a4a9af;
+    --good: #67c98b; --bad: #ff8f85; --warn: #e5b15c; --link: #8ab8f5;
+    --Vulkan: #338ced; --D3D12: #e76624; --WebGPU: #00a888; --Metal: #d28e05;
+  }
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--back); color: var(--text); font: 16px/1.5 system-ui, sans-serif; }
+main { max-width: 1040px; margin: 0 auto; padding: 40px 20px 80px; }
+h1 { font-size: 32px; line-height: 1.2; margin: 0 0 4px; overflow-wrap: anywhere; }
+h2 { font-size: 22px; margin: 48px 0 12px; }
+h3 { font-size: 18px; margin: 40px 0 10px; }
+p { margin: 0 0 12px; max-width: 70ch; }
+a { color: var(--link); }
+.quiet { color: var(--quiet); }
+.small { font-size: 14px; }
+.result { font-size: 19px; margin: 20px 0 12px; }
+.good { color: var(--good); }
+.bad { color: var(--bad); }
+.warn { color: var(--warn); }
+.scroll { overflow-x: auto; }
+table { border-collapse: collapse; width: 100%; font-size: 15px; font-variant-numeric: tabular-nums; }
+th, td { text-align: left; vertical-align: top; padding: 7px 16px 7px 0; border-bottom: 1px solid var(--line); }
+th { font-weight: 600; white-space: nowrap; }
+thead th { color: var(--quiet); font-weight: 500; }
+.number { text-align: right; white-space: nowrap; }
+.pass th { padding-left: 16px; font-weight: 400; }
+.key { display: inline-block; width: 14px; height: 3px; border-radius: 2px; margin-right: 7px; vertical-align: middle; }
+.buttons { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 10px; }
+button { font: inherit; font-size: 14px; color: var(--text); background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 4px 12px; cursor: pointer; }
+button[aria-pressed=true] { background: var(--text); color: var(--back); border-color: var(--text); }
+button:focus-visible, svg:focus-visible, a:focus-visible { outline: 2px solid var(--link); outline-offset: 2px; }
+img { display: block; width: 100%; height: auto; background: var(--panel); border-radius: 4px; }
+ul { margin: 12px 0; padding-left: 20px; }
+pre { background: var(--panel); padding: 10px 12px; border-radius: 4px; font-size: 13px; white-space: pre-wrap; overflow-wrap: anywhere; margin: 6px 0 12px; }
+.chart { position: relative; margin: 20px 0 8px; }
+.chart svg { display: block; width: 100%; }
+.chart text { fill: var(--quiet); font-size: 12px; }
+.tip { position: absolute; top: 0; pointer-events: none; background: var(--back); border: 1px solid var(--line); border-radius: 6px; padding: 6px 10px; font-size: 13px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+@media print { h3, figure, .chart { break-inside: avoid; } .buttons { display: none; } }
+</style>
+</head>
+<body>
+<main id="page"><noscript>This report needs JavaScript to show itself. It doesn't load anything from the internet.</noscript></main>
+<script type="application/json" id="report">@REPORT@</script>
+<script type="application/json" id="pictures">@PICTURES@</script>
+<script>
+"use strict";
+const report = JSON.parse(document.getElementById("report").textContent);
+const pictures = JSON.parse(document.getElementById("pictures").textContent);
+const page = document.getElementById("page");
+const apis = report.apis.map(api => api.name);
+
+// text always goes in as text, as driver names could have anything in them
+function make(tag, attributes, ...children) {
+  const svg = ["svg", "path", "text", "circle"].includes(tag);
+  const node = svg ? document.createElementNS("http://www.w3.org/2000/svg", tag) : document.createElement(tag);
+  for (const [name, value] of Object.entries(attributes || {})) {
+    if (name === "style") node.style.cssText = value;
+    else node.setAttribute(name, value);
+  }
+  node.append(...children.filter(child => child !== null));
+  return node;
+}
+
+const list = names => names.length < 2 ? names.join("") : names.slice(0, -1).join(", ") + " and " + names[names.length - 1];
+const count = (n, word) => n.toLocaleString("en-GB") + " " + word + (n === 1 ? "" : "s");
+const time = ms => ms === undefined ? "–" : ms.toFixed(ms < 10 ? 3 : 1);
+const key = api => make("span", { class: "key", style: `background: var(--${api})` });
+const table = (head, rows) => make("div", { class: "scroll" },
+  make("table", {}, make("thead", {}, make("tr", {}, ...head)), make("tbody", {}, ...rows)));
+
+// WebGPU adds the API underneath to the end
+const gpuName = name => name.replace(/ \((D3D12|Vulkan|Metal|D3D11|OpenGL|OpenGLES)\)$/, "");
+const gpus = [...new Set(report.apis.map(api => gpuName(api.gpu)))];
+
+const isBad = result => result.status === "failed" || result.status === "broken";
+const failures = api => report.strict.filter(test => test.results[api] && isBad(test.results[api])).length;
+const differs = result => result.picture === "different" || result.picture === "failed";
+const unlike = demo => apis.filter(api => demo.pictures[api] && differs(demo.pictures[api]));
+
+function addSummary() {
+  const total = report.strict.length;
+  const lines = [];
+  const failing = apis.filter(failures);
+  if (total && !failing.length) {
+    lines.push([true, `${list(apis)} passed ${apis.length > 1 ? "all" : "every one of the"} ${total} strict tests`]);
+  }
+  for (const api of failing) lines.push([false, `${api} failed ${failures(api)} of ${total} strict tests`]);
+  const odd = report.demos.filter(demo => unlike(demo).length);
+  if (report.demos.length && apis.length > 1 && !odd.length) {
+    lines.push([true, `Their pictures match in ${report.demos.length > 1 ? `all ${report.demos.length} demos` : "the demo"}`]);
+  }
+  for (const demo of odd) {
+    const failed = apis.filter(api => demo.pictures[api].picture === "failed");
+    const different = apis.filter(api => demo.pictures[api].picture === "different");
+    if (failed.length) lines.push([false, `${demo.title} doesn't run on ${list(failed)}`]);
+    if (different.length) lines.push([false, `${demo.title} looks different on ${list(different)}`]);
+  }
+  for (const [good, text] of lines) {
+    page.append(make("p", { class: "result" }, make("strong", { class: good ? "good" : "bad" }, good ? "✓ " : "✗ "), text + "."));
+  }
+  const notes = [];
+  if (report.stoppedAt) notes.push(`This report is unfinished. It stopped during "${report.stoppedAt}", which may have crashed.`);
+  if (report.build === "debug") notes.push("This was a debug build, so the times are slower than they should be.");
+  if (gpus.length > 1) notes.push("The APIs ran on different GPUs, so the times and differences may come from that.");
+  if (apis.length < 2) notes.push(`Only ${apis[0]} ran, so there was nothing to compare it with.`);
+  if (report.missing.length) notes.push(`${list(report.missing)} ${report.missing.length > 1 ? "aren't" : "isn't"} in this report.`);
+  if (notes.length) page.append(make("ul", { class: "warn" }, ...notes.map(note => make("li", {}, note))));
+}
+
+function addApis() {
+  const rows = report.apis.map(api => make("tr", {},
+    make("th", { scope: "row" }, key(api.name), api.name),
+    make("td", {}, api.gpu),
+    make("td", {}, api.driver || "–"),
+    make("td", { class: "small quiet" }, api.features.join(", ") || "–")));
+  page.append(make("h2", {}, "GPU and drivers"),
+    table(["API", "GPU", "Driver", "Features"].map(name => make("th", { scope: "col" }, name)), rows));
+}
+
+function verdict(demo) {
+  if (apis.length < 2) return make("span", {}, "–");
+  const odd = unlike(demo);
+  if (odd.length) return make("span", { class: "bad" }, "✗ Not on " + list(odd));
+  const same = apis.every(api => demo.pictures[api].picture === "identical");
+  return make("span", { class: "good" }, same ? "✓ Identical" : "✓ Match");
+}
+
+function addDemoTable() {
+  if (!report.demos.length) return;
+  const head = [make("th", { scope: "col" }, "Demo"), make("th", { scope: "col" }, "Pictures"),
+    ...apis.map(api => make("th", { scope: "col", class: "number" }, key(api), api))];
+  const rows = report.demos.map(demo => make("tr", {},
+    make("th", { scope: "row" }, make("a", { href: "#" + demo.name }, demo.title)),
+    make("td", {}, verdict(demo)),
+    ...apis.map(api => make("td", { class: "number" }, time(((demo.times.results || {})[api] || {}).gpu)))));
+  page.append(make("h2", {}, "Demos"),
+    make("p", { class: "quiet" }, `GPU milliseconds per frame at ${report.demos[0].width} x ${report.demos[0].height}, so lower is faster. Each API had the GPU to itself.`),
+    table(head, rows));
+}
+
+// two answers can be different and both allowed, but how close each got to its limit isn't one of those
+const answer = result => /^(exact$|uses )/.test(result.detail) ? "" : result.detail;
+
+function addStrict() {
+  if (!report.strict.length) return;
+  const isOdd = test => {
+    const results = Object.values(test.results);
+    return results.some(isBad) || new Set(results.map(answer)).size > 1;
+  };
+  const body = make("div", {});
+  const show = tests => body.replaceChildren(tests.length === 0
+    ? make("p", {}, "Every API gave the same answers.")
+    : table([make("th", { scope: "col" }, "Test"), ...apis.map(api => make("th", { scope: "col" }, key(api), api))],
+      tests.map(test => make("tr", {}, make("th", { scope: "row" }, test.name),
+        ...apis.map(api => {
+          const result = test.results[api];
+          if (!result) return make("td", {}, "–");
+          return make("td", {}, isBad(result) ? make("span", { class: "bad" }, "✗ " + result.detail) : result.detail,
+            result.problem ? make("div", { class: "small quiet" }, result.problem) : null);
+        })))));
+  page.append(make("h2", {}, "Strict tests"),
+    make("p", { class: "quiet" }, "Small shaders with known answers. A percentage is how much of the allowed rounding error was used. Some rows differ without failing, because the APIs leave those answers up to the driver."));
+  addButtons([["Where they differ", () => show(report.strict.filter(isOdd))],
+    [`All ${report.strict.length}`, () => show(report.strict)]], page);
+  page.append(body);
+}
+
+// presses the first one
+function addButtons(choices, parent) {
+  const buttons = choices.map(([name, press]) => {
+    const button = make("button", { type: "button" }, name);
+    button.addEventListener("click", () => {
+      for (const other of buttons) other.setAttribute("aria-pressed", other === button);
+      press();
+    });
+    return button;
+  });
+  if (buttons.length > 1) parent.append(make("div", { class: "buttons" }, ...buttons));
+  buttons[0].click();
+}
+
+function describe(demo, api) {
+  const result = demo.pictures[api];
+  if (result.picture === "failed") return `${api} can't run it.`;
+  const steady = result.steady ? "" : " Its picture changes each time it's drawn.";
+  if (api === demo.reference) return apis.length > 1 ? `${api} is what the others are compared with.${steady}` : steady;
+  if (result.picture === "identical") return `${api} is identical to ${demo.reference}.${steady}`;
+  return `${api} ${result.picture === "close" ? "matches" : "is different from"} ${demo.reference}. ` +
+    `${count(result.pixelsDifferent, "pixel")} differ${result.pixelsDifferent === 1 ? "s" : ""} by up to ${result.maxDifference} out of 255, ` +
+    `and ${result.pixelsOver.toLocaleString("en-GB")} by more than 2.${steady}`;
+}
+
+function addPictures(demo) {
+  const image = make("img", { width: demo.width, height: demo.height });
+  const caption = make("figcaption", { class: "small quiet" });
+  const choices = [];
+  for (const api of [demo.reference, ...apis.filter(name => name !== demo.reference)]) {
+    const name = `${demo.name}/${api}`;
+    const add = (picture, label, note) => {
+      if (!pictures[picture]) return;
+      choices.push([label, () => {
+        image.src = pictures[picture];
+        image.alt = `${demo.title}, ${label}`;
+        caption.textContent = note;
+      }]);
+    };
+    add(name, api, `Frame ${demo.frame}, drawn by ${api}.`);
+    add(name + "/difference", `${api} difference`, `Where ${api} differs from ${demo.reference}. Blue is too small to matter, and red to white is bigger.`);
+  }
+  if (!choices.length) return;
+  const figure = make("figure", { style: "margin: 0 0 12px" });
+  addButtons(choices, figure);
+  figure.append(image, caption);
+  page.append(figure);
+}
+
+function axisTop(value) {
+  if (!(value > 0)) return 1;
+  const power = 10 ** Math.floor(Math.log10(value));
+  return power * ([1, 2, 4, 6, 8].find(step => value <= step * power) || 10);
+}
+
+function drawChart(holder, demo, results, which, names) {
+  const width = Math.max(holder.clientWidth, 280);
+  const [left, right, top, bottom] = [48, width - 8, 10, 190];
+  const frames = Math.max(...names.map(api => results[api][which].length));
+  const highest = axisTop(Math.max(...names.flatMap(api => results[api][which])));
+  const x = i => left + (right - left) * i / Math.max(frames - 1, 1);
+  const y = ms => bottom - (bottom - top) * ms / highest;
+  const svg = make("svg", { viewBox: `0 0 ${width} 220`, height: 220, role: "img", tabindex: 0,
+    "aria-label": `${demo.title}, milliseconds for each frame. The medians are in the table below.` });
+  for (let i = 0; i <= 4; ++i) {
+    const line = y(highest * i / 4);
+    svg.append(make("path", { d: `M${left} ${line}H${right}`, stroke: "var(--line)" }),
+      make("text", { x: left - 8, y: line + 4, "text-anchor": "end" }, String(+(highest * i / 4).toPrecision(4))));
+  }
+  svg.append(make("text", { x: left, y: 212 }, `frame ${demo.times.firstFrame}`),
+    make("text", { x: right, y: 212, "text-anchor": "end" }, String(demo.times.firstFrame + frames - 1)));
+  for (const api of names) {
+    const points = results[api][which].map((ms, i) => `${x(i).toFixed(1)} ${y(ms).toFixed(1)}`);
+    svg.append(make("path", { d: "M" + points.join("L"), fill: "none", stroke: `var(--${api})`,
+      "stroke-width": 2, "stroke-linejoin": "round" }));
+  }
+  const cursor = make("path", { stroke: "var(--quiet)", visibility: "hidden" });
+  svg.append(cursor);
+  const tip = make("div", { class: "tip", hidden: "" });
+  let at = 0;
+  const point = i => {
+    at = Math.min(Math.max(i, 0), frames - 1);
+    cursor.setAttribute("d", `M${x(at)} ${top}V${bottom}`);
+    cursor.setAttribute("visibility", "visible");
+    tip.hidden = false;
+    tip.replaceChildren(make("div", { class: "quiet" }, `Frame ${demo.times.firstFrame + at}`),
+      ...names.map(api => make("div", {}, key(api), `${api} ${time(results[api][which][at])} ms`)));
+    const over = x(at) > width / 2;
+    tip.style.left = over ? "auto" : `${x(at) + 10}px`;
+    tip.style.right = over ? `${width - x(at) + 10}px` : "auto";
+  };
+  const hide = () => {
+    tip.hidden = true;
+    cursor.setAttribute("visibility", "hidden");
+  };
+  svg.addEventListener("pointermove", event => {
+    const place = event.clientX - svg.getBoundingClientRect().left;
+    point(Math.round((place - left) / (right - left) * (frames - 1)));
+  });
+  svg.addEventListener("pointerleave", hide);
+  svg.addEventListener("blur", hide);
+  svg.addEventListener("keydown", event => {
+    const step = { ArrowLeft: -1, ArrowRight: 1 }[event.key];
+    if (!step) return;
+    event.preventDefault();
+    point(at + step);
+  });
+  holder.replaceChildren(svg, tip);
+}
+
+function addTimes(demo) {
+  const results = demo.times.results;
+  if (!results) return;
+  const names = apis.filter(api => results[api]);
+  const timed = names.filter(api => results[api].gpu !== undefined);
+  const which = timed.length ? "gpuFrames" : "cpuFrames";
+  const shown = timed.length ? timed : names;
+  page.append(make("p", { class: "small quiet", style: "margin: 20px 0 0" },
+    `${timed.length ? "GPU" : "CPU"} milliseconds for each frame`));
+  const holder = make("div", { class: "chart" });
+  page.append(holder);
+  drawChart(holder, demo, results, which, shown);
+  let width = holder.clientWidth;
+  addEventListener("resize", () => {
+    if (holder.clientWidth === width) return;
+    width = holder.clientWidth;
+    drawChart(holder, demo, results, which, shown);
+  });
+
+  const passes = [...new Set(timed.flatMap(api => Object.keys(results[api].passes)))];
+  const row = (name, value, kind) => make("tr", kind ? { class: kind } : {}, make("th", { scope: "row" }, name),
+    ...names.map(api => make("td", { class: "number" }, time(value(results[api])))));
+  const rows = [row("CPU", result => result.cpu)];
+  if (timed.length) rows.push(row("GPU", result => result.gpu));
+  if (passes.length > 1) for (const pass of passes) rows.push(row(pass, result => (result.passes || {})[pass], "pass"));
+  page.append(table([make("th", { scope: "col" }, "Median ms"),
+    ...names.map(api => make("th", { scope: "col", class: "number" }, key(api), api))], rows));
+}
+
+function addDemo(demo) {
+  page.append(make("h2", { id: demo.name }, demo.title));
+  addPictures(demo);
+  const lines = apis.map(api => describe(demo, api)).filter(Boolean);
+  if (lines.length) page.append(make("ul", {}, ...lines.map(line => make("li", {}, line))));
+  for (const api of apis) {
+    const problem = demo.pictures[api].problem;
+    if (problem) page.append(make("p", { class: "small" }, `${api} said:`), make("pre", {}, problem));
+  }
+  addTimes(demo);
+}
+
+const date = new Date(report.date + "T00:00:00Z");
+page.replaceChildren(
+  make("p", { class: "quiet" }, "SameFrame GPU report"),
+  make("h1", {}, gpus.join(" and ")),
+  make("p", { class: "quiet" }, [`${list(apis)} on ${report.system}`,
+    date.toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" })].join(", ")));
+document.title = gpus.join(" and ") + ", SameFrame GPU report";
+addSummary();
+addDemoTable();
+addApis();
+addStrict();
+report.demos.forEach(addDemo);
+page.append(make("p", { class: "quiet small", style: "margin-top: 48px" },
+  `Made by SameFrame ${report.sameframe}`.trim() + `, with shaders compiled by Slang ${report.slang}. Times are the median of three runs. Pictures match if no more than 1 pixel in 1,000 differs by more than 2 out of 255.`));
+</script>
+</body>
+</html>

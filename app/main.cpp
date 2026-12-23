@@ -21,6 +21,9 @@
 #include "options.h"
 #include "pane.h"
 #include "panel.h"
+#if !defined(__EMSCRIPTEN__)
+#include "report.h"
+#endif
 #include "sameframe/rhi.h"
 #include "scene_files.h"
 #include "shader/shader_compiler.h"
@@ -180,10 +183,7 @@ ShaderCheck runCheck(const App& app, const Panes& panes, sf::ShaderCompiler& com
     setup.width = width;
     setup.height = height;
     std::vector<CheckDevice> devices;
-    for (const auto& pane : panes) {
-        pane->lastError().clear();
-        devices.push_back({&pane->device(), &pane->lastError()});
-    }
+    for (const auto& pane : panes) devices.push_back({&pane->device(), &pane->lastError()});
     return checkShader(devices, compiler, setup);
 }
 
@@ -246,6 +246,19 @@ bool checkFromCommandLine(const Panes& panes, const Options& options, sf::Shader
     }
     return false;
 }
+
+#if !defined(__EMSCRIPTEN__)
+bool writeReport(const Panes& panes, const Options& options, sf::ShaderCompiler& compiler,
+                 const App& app) {
+    ReportSetup setup;
+    setup.width = options.width;
+    setup.height = options.height;
+    setup.timedFrames = app.timedFrames;
+    std::vector<CheckDevice> devices;
+    for (const auto& pane : panes) devices.push_back({&pane->device(), &pane->lastError()});
+    return makeReport(options.report, devices, compiler, setup);
+}
+#endif
 
 void saveFromWindow(App& app, const Panes& panes, sf::ShaderCompiler& compiler) {
     // the size they're drawn at now, as it could matter
@@ -503,7 +516,7 @@ int main(int argc, char** argv) {
     app.width = options.width;
     app.height = options.height;
     app.timedFrames = kTimedFrames;
-    const bool times = !options.times.empty() || !options.check.empty();
+    const bool times = !options.times.empty() || !options.check.empty() || !options.report.empty();
     if (times && options.frames > 0) app.timedFrames = options.frames;
 
     sf::ShaderCompiler compiler(SAMEFRAME_SHADER_DIR);
@@ -519,6 +532,9 @@ int main(int argc, char** argv) {
             ok = checkFromCommandLine(panes, options, compiler, app);
         }
         if (ok && !options.times.empty()) ok = writeTimes(panes, options, compiler, app);
+#if !defined(__EMSCRIPTEN__)
+        if (ok && !options.report.empty()) ok = writeReport(panes, options, compiler, app);
+#endif
     }
     app.timing.shutdown();
     for (const auto& pane : panes) {

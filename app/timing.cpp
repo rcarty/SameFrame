@@ -11,7 +11,6 @@ namespace {
 
 constexpr size_t kRounds = 3;
 constexpr uint64_t kSkippedFrames = 60;
-constexpr std::chrono::milliseconds kWarmUp(1000);
 
 double timeOf(const TimedFrame& frame, const std::string& name) {
     if (name == "CPU") return frame.cpu;
@@ -157,7 +156,7 @@ bool TimingRun::step(double milliseconds) {
 bool TimingRun::drawFrame() {
     Run& run = *runs_[current()];
     if (!warm_ && frame_ == 0) {
-        warmUntil_ = Clock::now() + kWarmUp;
+        warmUntil_ = Clock::now() + setup_.warmUp;
         run.timer.keepFrames(setup_.frames);
     }
     if (!warm_ && Clock::now() >= warmUntil_) {

@@ -55,6 +55,7 @@ struct TimingSetup {
     uint32_t width = 0;
     uint32_t height = 0;
     uint32_t frames = 200;
+    std::chrono::milliseconds warmUp{1000};
 };
 
 // draws a demo offscreen with one backend at a time, so they don't slow each other down

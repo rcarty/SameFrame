@@ -17,6 +17,8 @@ struct Image {
 Image makeImage(const uint8_t* rgba, uint32_t width, uint32_t height, size_t rowPitch);
 
 bool loadPng(const char* path, Image* out, std::string* error);
+// leaves out the alpha
+bool encodePng(const Image& image, std::vector<uint8_t>* out);
 bool savePng(const char* path, const Image& image, std::string* error);
 
 }
