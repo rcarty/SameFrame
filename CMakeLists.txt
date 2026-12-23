@@ -221,9 +221,11 @@ target_include_directories(sameframe_demos PUBLIC app src)
 target_link_libraries(sameframe_demos PUBLIC sameframe_shader sameframe_image sameframe_camera imgui
   PRIVATE gltf_libraries)
 if(EMSCRIPTEN)
-  target_compile_definitions(sameframe_demos PRIVATE SAMEFRAME_ASSET_DIR="/assets")
+  target_compile_definitions(sameframe_demos PRIVATE SAMEFRAME_ASSET_DIR="/assets"
+                             SAMEFRAME_BUILT_SHADER_DIR="/shaders")
 else()
-  target_compile_definitions(sameframe_demos PRIVATE SAMEFRAME_ASSET_DIR="${CMAKE_SOURCE_DIR}/assets")
+  target_compile_definitions(sameframe_demos PRIVATE SAMEFRAME_ASSET_DIR="${CMAKE_SOURCE_DIR}/assets"
+                             SAMEFRAME_BUILT_SHADER_DIR="${CMAKE_BINARY_DIR}/shaders")
 endif()
 sameframe_options(sameframe_demos)
 sameframe_shader(sameframe_demos shaders/gpu_sort/radix_histogram.slang radixHistogram compute)

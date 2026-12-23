@@ -10,6 +10,7 @@
 #include "backend.h"
 #include "demo.h"
 #include "gpu_sort/sort_harness.h"
+#include "headless.h"
 #include "image/compare.h"
 #include "shader_params.h"
 #include "test_adapter.h"
@@ -19,7 +20,7 @@ namespace sf = sameframe;
 namespace {
 
 constexpr int kSkipped = 77;
-constexpr uint32_t kSurfaceCount = 4000;
+constexpr uint32_t kSurfaceCount = 1000;
 constexpr uint32_t kSize = 256;
 constexpr const char* kMaterials[] = {"jelly", "sand", "snow", "liquid"};
 constexpr float kFloor = 3.0f;
@@ -91,8 +92,8 @@ public:
         std::vector<uint32_t> words;
         Particles particles(demo_.particleCount());
         const size_t bytes = particles.size() * sizeof(Particle);
-        if (download(device_, demo_.particles(), sf::Access::GraphicsRead, bytes / 4, &words) !=
-            sf::Result::Ok) {
+        if (download(device_, demo_.particles(), sf::Access::ComputeRead | sf::Access::GraphicsRead,
+                     bytes / 4, &words) != sf::Result::Ok) {
             return {};
         }
         std::memcpy(particles.data(), words.data(), bytes);
@@ -196,8 +197,17 @@ bool testMaterial(sf::Device& device, sf::ShaderCompiler& compiler, int32_t mate
     return ok;
 }
 
+// the background is dark and the marble is pale
+bool showsKnot(const sf::Image& image) {
+    size_t pale = 0;
+    for (size_t i = 0; i < image.rgba.size(); i += 4) pale += image.rgba[i] > 100 ? 1 : 0;
+    return pale > size_t{kSize} * kSize / 50;
+}
+
 bool compareImages(const std::vector<sf::Device*>& devices, sf::ShaderCompiler& compiler,
-                   uint64_t number) {
+                   uint64_t number, bool splats) {
+    ShaderParams params;
+    params.set("splats", splats ? "1" : "0");
     sf::Image first;
     for (sf::Device* device : devices) {
         Mpm demo(kSurfaceCount);
@@ -206,20 +216,25 @@ bool compareImages(const std::vector<sf::Device*>& devices, sf::ShaderCompiler& 
         sf::OrbitController orbit;
         demo.startCamera(orbit, frame.camera);
         sf::Image image;
-        if (renderDemoImage(*device, demo, compiler, frame, kSize, kSize, &image) !=
-            sf::Result::Ok) {
+        HeadlessDemo headless;
+        sf::Result result = headless.init(*device, demo, compiler, kSize, kSize);
+        if (result == sf::Result::Ok) result = headless.drawImage(*device, frame, params, &image);
+        headless.shutdown(*device);
+        if (result != sf::Result::Ok || !showsKnot(image)) {
+            std::fprintf(stderr, "%s didn't draw the knot\n", backendName(device->caps().backend));
             return false;
         }
         if (first.rgba.empty()) first = image;
-        // round particles have a lot of edges
+        // balls have a lot of edges
         sf::CompareOptions options;
         options.allowedOver = kSize * kSize / 200;
-        const sf::CompareResult result = compareImages(first, image, options);
-        std::printf("frame %u, %s: %u pixels different, %u over the tolerance\n",
-                    static_cast<unsigned>(number), backendName(device->caps().backend),
-                    static_cast<unsigned>(result.pixelsDifferent),
-                    static_cast<unsigned>(result.pixelsOver));
-        if (!result.passed) return false;
+        const sf::CompareResult compared = compareImages(first, image, options);
+        std::printf("frame %u, %s, %s: %u pixels different, %u over the tolerance\n",
+                    static_cast<unsigned>(number), splats ? "splats" : "balls",
+                    backendName(device->caps().backend),
+                    static_cast<unsigned>(compared.pixelsDifferent),
+                    static_cast<unsigned>(compared.pixelsOver));
+        if (!compared.passed) return false;
     }
     return true;
 }
@@ -260,7 +275,8 @@ int main(int argc, char** argv) {
     }
     // the picture is drawn the same way for them all, so one is enough
     for (const uint64_t number : {0u, 5u, 20u}) {
-        ok = ok && (material != 0 || compareImages(devices, compiler, number));
+        const bool splats = number != 5;
+        ok = ok && (material != 0 || compareImages(devices, compiler, number, splats));
     }
     for (sf::Device* device : devices) sf::destroyDevice(device);
     if (skipped) return kSkipped;

@@ -26,7 +26,7 @@ Save a file in `shaders` while it runs and every pane picks it up. If it doesn't
 
 - `--backend vulkan,d3d12` picks which ones to show, and `--backend vulkan` shows just one.
 - `--demo triangle` draws one triangle instead.
-- `--demo mpm` drops a marble knot made of particles onto the floor. Its material slider goes from jelly (0) to sand, snow and liquid (3).
+- `--demo mpm` drops a marble knot made of Gaussian splats onto the floor, which stretch and squash with it. Its material slider goes from jelly (0) to sand, snow and liquid (3). Set `splats` to 0 to draw each particle as a ball instead.
 - `--demo gpu_driven` draws a planet with a ring of a million rocks. Compute shaders pick what's visible and write the draws, so the CPU does the same work however many there are. Set `occlusion` to 0 to draw hidden rocks too, or `freeze` to 1 to keep the current list while you fly around.
 - `--demo gltf` draws a glTF scene with metal and roughness materials, a sun that casts shadows, and a sky that lights it and shows in reflections. `--scene file.glb` picks the file, and without it you get the test scene in `assets`.
 - `--shader file.slang` runs a shader of your own, see below.

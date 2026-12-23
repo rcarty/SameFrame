@@ -1,19 +1,10 @@
 import mpm_common;
+import mpm_floor;
 import ui;
-
-static const float kCellsPerMetre = 16.0;
 
 struct Params
 {
     [Range(0.1, 0.6, 0.3)] float radius;
-};
-
-struct View
-{
-    float4x4 clipFromWorld;
-    float4 right;
-    float4 up;
-    float4 back;
 };
 
 struct Drawing
@@ -41,12 +32,10 @@ ParticleOutput particleVertex(uint id : SV_VertexID, uint instance : SV_Instance
     float2 corner = kCorners[id];
     View view = drawing.view;
     float3 center = drawing.particles[instance].positionMass.xyz;
-    float3 middle = float3(kGridSize / 2, kFloorHeight, kGridSize / 2);
     float3 offset = (view.right.xyz * corner.x + view.up.xyz * corner.y) * drawing.params.radius;
-    uint color = drawing.start[instance].color;
     ParticleOutput output;
-    output.position = mul(view.clipFromWorld, float4((center + offset - middle) / kCellsPerMetre, 1));
-    output.color = float3(color & 255, color >> 8 & 255, color >> 16 & 255) / 255.0;
+    output.position = mul(view.clipFromWorld, float4(worldFromGrid(center + offset), 1));
+    output.color = unpackColor(drawing.start[instance].color).rgb;
     output.local = corner;
     return output;
 }
@@ -63,26 +52,14 @@ float4 particleFragment(ParticleOutput input) : SV_Target
     return float4(input.color * light, 1);
 }
 
-struct FloorOutput
-{
-    float4 position : SV_Position;
-    float2 cell : CELL;
-};
-
 [shader("vertex")]
 FloorOutput floorVertex(uint id : SV_VertexID)
 {
-    float2 corner = kCorners[id] * 2.0;
-    FloorOutput output;
-    output.position = mul(drawing.view.clipFromWorld, float4(corner.x, 0, -corner.y, 1));
-    output.cell = corner * 4.0;
-    return output;
+    return floorCorner(id);
 }
 
 [shader("fragment")]
 float4 floorFragment(FloorOutput input) : SV_Target
 {
-    float2 lines = abs(frac(input.cell - 0.5) - 0.5) / max(fwidth(input.cell), 1e-4);
-    float line = 1.0 - min(min(lines.x, lines.y), 1.0);
-    return float4(float3(0.10, 0.11, 0.13) + float3(0.07, 0.085, 0.1) * line, 1);
+    return floorColor(input.screen, drawing.view);
 }

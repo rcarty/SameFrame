@@ -92,11 +92,6 @@ struct Stencil
     }
 };
 
-float3x3 loadMatrix(float4 rows[3])
-{
-    return float3x3(rows[0].xyz, rows[1].xyz, rows[2].xyz);
-}
-
 void storeMatrix(out float4 rows[3], float3x3 m)
 {
     rows[0] = float4(m[0], 0);
