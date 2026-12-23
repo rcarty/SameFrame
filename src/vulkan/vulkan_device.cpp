@@ -25,10 +25,6 @@ const char* extensionName(const void* item) {
     return static_cast<const VkExtensionProperties*>(item)->extensionName;
 }
 
-const char* layerName(const void* item) {
-    return static_cast<const VkLayerProperties*>(item)->layerName;
-}
-
 int adapterScore(VkPhysicalDeviceType type) {
     switch (type) {
         case VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU:
@@ -228,8 +224,12 @@ Result VulkanDevice::createInstance(const DeviceDesc& desc) {
 
     std::vector<const char*> enabledLayers;
     if (desc.nativeValidation) {
-        if (contains(layerList, kValidationLayer, layerName)) {
+        const auto layer = std::find_if(layerList.begin(), layerList.end(), [](const auto& item) {
+            return std::strcmp(item.layerName, kValidationLayer) == 0;
+        });
+        if (layer != layerList.end()) {
             enabledLayers.push_back(kValidationLayer);
+            layerKnowsMaintenance8_ = layer->specVersion >= VK_MAKE_API_VERSION(0, 1, 4, 305);
         } else {
             log(LogLevel::Warning, "Vulkan validation layer not found, install the Vulkan SDK");
         }
@@ -335,6 +335,16 @@ Result VulkanDevice::createLogicalDevice(const DeviceDesc& desc) {
     if (hasSwapchain_) extensions.push_back(VK_KHR_SWAPCHAIN_EXTENSION_NAME);
     constexpr const char* kPortability = "VK_KHR_portability_subset";
     if (contains(available, kPortability, extensionName)) extensions.push_back(kPortability);
+    // without this, signed % is undefined for negative numbers
+    VkPhysicalDeviceMaintenance8FeaturesKHR maintenance8 = {};
+    maintenance8.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MAINTENANCE_8_FEATURES_KHR;
+    maintenance8.maintenance8 = VK_TRUE;
+    if (layerKnowsMaintenance8_ &&
+        contains(available, VK_KHR_MAINTENANCE_8_EXTENSION_NAME, extensionName)) {
+        extensions.push_back(VK_KHR_MAINTENANCE_8_EXTENSION_NAME);
+        maintenance8.pNext = use.core.pNext;
+        use.core.pNext = &maintenance8;
+    }
 
     const float priority = 1.0f;
     VkDeviceQueueCreateInfo queueInfo = {};
