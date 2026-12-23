@@ -61,6 +61,13 @@ jobs:
           echo "e3084bd3660319dd27d561edb95e33a926b11ca1617985ea50ed8a2ec24fe80e *$name.zip" | sha256sum -c
           7z x "$name.zip" > /dev/null
           cygpath -w "$PWD/$name" >> "$GITHUB_PATH"
+          # Windows' own software driver is older and crashes in the ray query test
+          curl -sSfL -o warp.zip https://api.nuget.org/v3-flatcontainer/microsoft.direct3d.warp/1.0.23/microsoft.direct3d.warp.1.0.23.nupkg
+          echo "700769c2beeea43561f0a0e4337532fbd712be37db8a005ab72f17823f34f3f5 *warp.zip" | sha256sum -c
+          7z e warp.zip -o"$(cygpath -w "$GITHUB_WORKSPACE/build/debug")" build/native/bin/x64/d3d10warp.dll > /dev/null
+          # Windows only loads it from beside the tests in developer mode
+          MSYS_NO_PATHCONV=1 reg add 'HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\AppModelUnlock' \
+            /v AllowDevelopmentWithoutDevLicense /t REG_DWORD /d 1 /f
           {
             echo CC=cl
             echo CXX=cl
