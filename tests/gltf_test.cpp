@@ -1,9 +1,11 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <fstream>
 #include <memory>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "backend.h"
@@ -144,6 +146,59 @@ bool testCascades() {
     return ok;
 }
 
+// a demo with rayShadows ticked
+class WithRays : public Demo {
+public:
+    explicit WithRays(std::unique_ptr<Demo> demo) : demo_(std::move(demo)) {}
+
+    sf::Span<const char* const> shaders() const override { return demo_->shaders(); }
+    sf::Result init(sf::Device& device) override { return demo_->init(device); }
+    sf::Result setShaders(sf::Device& device, sf::Span<const sf::ShaderProgram> programs,
+                          sf::Format format) override {
+        for (const sf::ShaderParam& param : programs[0].params) {
+            if (param.name == "rayShadows") offset_ = param.offset;
+        }
+        return demo_->setShaders(device, programs, format);
+    }
+    sf::Result resize(sf::Device& device, uint32_t width, uint32_t height) override {
+        return demo_->resize(device, width, height);
+    }
+    void shutdown(sf::Device& device) override { demo_->shutdown(device); }
+    void record(sf::CommandList& cmd, const DemoFrame& frame, const DemoTarget& target) override {
+        std::vector<std::vector<uint8_t>> params(target.params.begin(), target.params.end());
+        const uint32_t on = 1;
+        std::memcpy(&params[0][offset_], &on, sizeof(on));
+        DemoTarget changed = target;
+        changed.params = {params.data(), params.size()};
+        demo_->record(cmd, frame, changed);
+    }
+
+private:
+    std::unique_ptr<Demo> demo_;
+    uint32_t offset_ = 0;
+};
+
+// only the edges of shadows may differ between the two ways to make them
+bool testRays(sf::Device& device, sf::ShaderCompiler& compiler, const DemoOptions& options,
+              const DemoFrame& frame, const sf::Image& mapped) {
+    WithRays demo(makeDemo(options));
+    sf::Image traced;
+    if (!check(renderDemoImage(device, demo, compiler, frame, kWidth, kHeight, &traced) ==
+                       sf::Result::Ok &&
+                   hasShadow(traced),
+               "ray-traced shadows")) {
+        return false;
+    }
+    sf::CompareOptions compare;
+    compare.tolerance = 24;
+    const sf::CompareResult difference = compareImages(mapped, traced, compare);
+    std::printf("  rays: %u pixels different, %u by a lot\n",
+                static_cast<unsigned>(difference.pixelsDifferent),
+                static_cast<unsigned>(difference.pixelsOver));
+    return check(difference.pixelsDifferent > 0, "rays change the picture") &&
+           check(difference.pixelsOver < kWidth * kHeight / 50, "rays match the shadow maps");
+}
+
 bool testDrawing(const std::string& shaders, const std::string& path) {
     sf::ShaderCompiler compiler(shaders);
     sf::Image first;
@@ -170,6 +225,11 @@ bool testDrawing(const std::string& shaders, const std::string& path) {
         sf::Image image;
         const sf::Result result =
             renderDemoImage(*created.device, *demo, compiler, frame, kWidth, kHeight, &image);
+        const bool rays = sf::hasAny(created.device->caps().features, sf::Feature::RayQuery) &&
+                          sf::hasAny(created.device->caps().features, sf::Feature::Bindless);
+        if (result == sf::Result::Ok && rays) {
+            ok = testRays(*created.device, compiler, options, frame, image) && ok;
+        }
         sf::destroyDevice(created.device);
         const char* name = backendName(backend);
         if (!check(result == sf::Result::Ok && errors == 0 && hasShadow(image), name)) {

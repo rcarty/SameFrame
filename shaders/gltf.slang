@@ -1,5 +1,8 @@
 import gltf_common;
 import ui;
+#if RAY_QUERY
+import bindless;
+#endif
 
 struct Params
 {
@@ -9,6 +12,11 @@ struct Params
     [Color(1, 0.93, 0.82)] float3 lightColor;
     [Range(0, 2, 1)] float skyLight;
     [Range(0, 4, 1)] float exposure;
+#if RAY_QUERY
+    bool rayShadows;                      // only does something on GPUs with ray tracing
+    [Range(0, 5, 0.5)] float sunSize;     // in degrees, bigger makes softer shadows
+    [Range(1, 16, 4)] uint shadowRays;
+#endif
 };
 
 static const uint kCascades = 3;
@@ -179,26 +187,125 @@ float shadowAt(uint index, float3 position)
     return lit / 9;
 }
 
-// 1 in the light, 0 in the shade
-float sunlight(float3 world, float3 normal)
+interface ISunlight
 {
-    float3 l = scene.view.lightDirection.xyz;
-    float slope = 1 - saturate(dot(normal, l));
-    float lit = 0;
-    float left = 1;
-    for (uint i = 0; i < kCascades; ++i)
+    // 1 in the light, 0 in the shade
+    static float at(float3 world, float3 normal, float2 pixel);
+};
+
+struct MappedSunlight : ISunlight
+{
+    static float at(float3 world, float3 normal, float2 pixel)
     {
-        // step off the surface, so it doesn't shade itself
-        float3 start = world + (normal * (1 + 2 * slope) + l) * scene.view.shadowTexels[i];
-        float3 position = mul(scene.view.shadowFromWorld[i], float4(start, 1)).xyz;
-        float edge = max(abs(position.x), abs(position.y));
-        float weight = left * saturate((0.98 - edge) * 10);
-        if (weight > 0) lit += weight * shadowAt(i, position);
-        left -= weight;
-        if (left <= 0) break;
+        float3 l = scene.view.lightDirection.xyz;
+        float slope = 1 - saturate(dot(normal, l));
+        float lit = 0;
+        float left = 1;
+        for (uint i = 0; i < kCascades; ++i)
+        {
+            // step off the surface, so it doesn't shade itself
+            float3 start = world + (normal * (1 + 2 * slope) + l) * scene.view.shadowTexels[i];
+            float3 position = mul(scene.view.shadowFromWorld[i], float4(start, 1)).xyz;
+            float edge = max(abs(position.x), abs(position.y));
+            float weight = left * saturate((0.98 - edge) * 10);
+            if (weight > 0) lit += weight * shadowAt(i, position);
+            left -= weight;
+            if (left <= 0) break;
+        }
+        return lit + left;
     }
-    return lit + left;
+};
+
+#if RAY_QUERY
+// matches RayMesh in ray_scene.cpp
+struct RayMesh
+{
+    Texture2D.Handle baseColor;
+    SamplerState.Handle baseColorSampler;
+    uint firstIndex;
+    int baseVertex;
+    float alpha;
+    float alphaCutoff;
+};
+
+// matches SceneVertex in gltf_scene.h
+struct RayVertex
+{
+    float skipped[10];
+    float2 uv;
+};
+
+struct RayData
+{
+    RaytracingAccelerationStructure world;
+    StructuredBuffer<RayMesh> meshes;
+    StructuredBuffer<uint> indices;
+    StructuredBuffer<RayVertex> vertices;
+};
+ParameterBlock<RayData> rays;
+
+// false where a material has a hole
+bool isSolid(uint meshIndex, uint triangle, float2 barycentrics)
+{
+    RayMesh mesh = rays.meshes[meshIndex];
+    float2 uv[3];
+    for (uint i = 0; i < 3; ++i)
+    {
+        uint index = rays.indices[mesh.firstIndex + triangle * 3 + i];
+        uv[i] = rays.vertices[mesh.baseVertex + int(index)].uv;
+    }
+    float2 place = uv[0] + (uv[1] - uv[0]) * barycentrics.x + (uv[2] - uv[0]) * barycentrics.y;
+    float alpha = nonuniform(mesh.baseColor).SampleLevel(nonuniform(mesh.baseColorSampler), place, 0).a;
+    return alpha * mesh.alpha >= mesh.alphaCutoff;
 }
+
+bool isBlocked(float3 origin, float3 direction)
+{
+    RayDesc ray;
+    ray.Origin = origin;
+    ray.Direction = direction;
+    ray.TMin = 0;
+    ray.TMax = 1e30;
+    // like the shadow maps, only sides that face the sun cast shadows, so solid things don't shade themselves
+    RayQuery<RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH | RAY_FLAG_CULL_FRONT_FACING_TRIANGLES> query;
+    query.TraceRayInline(rays.world, RAY_FLAG_NONE, 0xff, ray);
+    while (query.Proceed())
+    {
+        if (query.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE &&
+            isSolid(query.CandidateInstanceID(), query.CandidatePrimitiveIndex(),
+                    query.CandidateTriangleBarycentrics()))
+        {
+            query.CommitNonOpaqueTriangleHit();
+        }
+    }
+    return query.CommittedStatus() == COMMITTED_TRIANGLE_HIT;
+}
+
+struct TracedSunlight : ISunlight
+{
+    static float at(float3 world, float3 normal, float2 pixel)
+    {
+        float3 l = scene.view.lightDirection.xyz;
+        float size = max(length(world), distance(world, scene.view.cameraPosition.xyz));
+        float3 origin = world + normal * (size * 2e-4);
+        float radius = tan(radians(scene.params.sunSize * 0.5));
+        uint count = radius > 0 ? scene.params.shadowRays : 1;
+
+        // spread over a disk, and turned by a different amount at each pixel
+        float3 side = normalize(cross(l, abs(l.y) < 0.9 ? float3(0, 1, 0) : float3(1, 0, 0)));
+        float3 up = cross(side, l);
+        float turn = 2 * kPi * frac(52.9829189 * frac(dot(pixel, float2(0.06711056, 0.00583715))));
+        float lit = 0;
+        for (uint i = 0; i < count; ++i)
+        {
+            float angle = turn + i * 2.39996323;
+            float2 place = float2(cos(angle), sin(angle)) * (radius * sqrt((i + 0.5) / count));
+            lit += isBlocked(origin, l + side * place.x + up * place.y) ? 0.0 : 1.0;
+        }
+        return lit / count;
+    }
+};
+#endif
 
 // Karis's fit for environment reflections, https://www.unrealengine.com/blog/physically-based-shading-on-mobile
 float3 environmentReflection(float3 f0, float roughness, float nv)
@@ -234,8 +341,7 @@ float3 toScreen(float3 color)
     return scene.view.encodeSrgb != 0 ? toSrgb(color) : color;
 }
 
-[shader("fragment")]
-float4 fragmentMain(VertexOutput input, bool front : SV_IsFrontFace) : SV_Target
+float4 shade<Sunlight : ISunlight>(VertexOutput input, bool front)
 {
     MaterialConstants constants = material.constants;
     Params params = scene.params;
@@ -277,7 +383,7 @@ float4 fragmentMain(VertexOutput input, bool front : SV_IsFrontFace) : SV_Target
     if (dot(facing, l) > 0)
     {
         color = directLight(n, v, l, diffuse, f0, roughness) * params.lightColor * params.lightStrength;
-        color *= sunlight(input.world, facing);
+        color *= Sunlight.at(input.world, facing, input.position.xy);
     }
 
     float3 reflected = environmentReflection(f0, roughness, saturate(dot(n, v)));
@@ -286,6 +392,20 @@ float4 fragmentMain(VertexOutput input, bool front : SV_IsFrontFace) : SV_Target
     color += sky * params.skyLight * lerp(1, occlusion, constants.occlusionStrength);
     return float4(toScreen(color + emissive), constants.isBlended != 0 ? baseColor.a : 1.0);
 }
+
+[shader("fragment")]
+float4 fragmentMain(VertexOutput input, bool front : SV_IsFrontFace) : SV_Target
+{
+    return shade<MappedSunlight>(input, front);
+}
+
+#if RAY_QUERY
+[shader("fragment")]
+float4 fragmentRays(VertexOutput input, bool front : SV_IsFrontFace) : SV_Target
+{
+    return shade<TracedSunlight>(input, front);
+}
+#endif
 
 struct SkyOutput
 {

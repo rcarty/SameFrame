@@ -9,6 +9,7 @@
 #include "environment.h"
 #include "gltf_scene.h"
 #include "program_layout.h"
+#include "ray_scene.h"
 #include "sameframe/rhi.h"
 #include "shadow_cascades.h"
 
@@ -37,12 +38,16 @@ private:
         sameframe::TextureHandle texture;
         sameframe::TextureViewHandle view;
     };
+    enum class DrawKind { Shadow, Mapped, Traced };
     // one shader file, with a bind group for each material
     struct Pipelines {
         ProgramLayout layout;
         sameframe::BindGroupHandle shared;
         std::vector<sameframe::BindGroupHandle> materials;
         std::array<sameframe::PipelineHandle, kVariants> variants;
+        // these trace their shadows, and are empty on GPUs that can't
+        std::array<sameframe::PipelineHandle, kVariants> rayVariants;
+        sameframe::BindGroupHandle rays;
     };
     struct Programs {
         Pipelines main;
@@ -51,6 +56,7 @@ private:
         bool encodeSrgb = false;
         uint32_t lightTurnOffset = 0;  // in the params
         uint32_t lightHeightOffset = 0;
+        uint32_t rayShadowsOffset = 0;
     };
     struct Draw {
         SceneMesh mesh;
@@ -67,6 +73,7 @@ private:
     sameframe::Result createShadowMap(sameframe::Device& device);
     sameframe::Result uploadMeshes(sameframe::Device& device);
     sameframe::Result uploadMaterials(sameframe::Device& device);
+    sameframe::Result initRays(sameframe::Device& device);
     sameframe::Result createMain(sameframe::Device& device, const sameframe::ShaderProgram& program,
                                  sameframe::Format format, Programs* out) const;
     sameframe::Result createShadow(sameframe::Device& device,
@@ -77,7 +84,7 @@ private:
     void destroyDepth(sameframe::Device& device);
     void recordShadows(sameframe::CommandList& cmd, const std::array<Cascade, kCascades>& cascades,
                        GpuTimer& timer);
-    void recordDraws(sameframe::CommandList& cmd, const Pipelines& pipelines, bool forShadow,
+    void recordDraws(sameframe::CommandList& cmd, const Pipelines& pipelines, DrawKind kind,
                      size_t first, size_t last, sameframe::Span<const uint32_t> offsets) const;
 
     std::shared_ptr<const Scene> scene_;  // null if it didn't load
@@ -89,10 +96,13 @@ private:
     std::vector<Texture> textures_;  // the last is plain white
     std::vector<sameframe::SamplerHandle> samplers_;
     Programs programs_;
+    bool hasRays_ = false;
+    RayScene rayScene_;
     Environment environment_;
     Texture shadows_;
     std::array<sameframe::TextureViewHandle, kCascades> shadowLayers_;
     sameframe::SamplerHandle shadowSampler_;
+    bool shadowsDrawn_ = false;
     SceneSphere sphere_;
     Texture depth_;
 };

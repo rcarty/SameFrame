@@ -129,9 +129,10 @@ sf::Vec3 lightDirection(const std::vector<uint8_t>& params, uint32_t turnOffset,
                     std::cos(turn) * std::cos(height));
 }
 
-bool findFloat(const sf::ShaderProgram& program, const char* name, uint32_t* offset) {
+bool findParam(const sf::ShaderProgram& program, const char* name, sf::ParamType type,
+               uint32_t* offset) {
     for (const sf::ShaderParam& param : program.params) {
-        if (param.name != name || param.type != sf::ParamType::Float) continue;
+        if (param.name != name || param.type != type) continue;
         *offset = param.offset;
         return true;
     }
@@ -208,10 +209,21 @@ void GltfDemo::prepareDraws() {
 
 sf::Result GltfDemo::init(sf::Device& device) {
     if (!scene_) return sf::Result::InvalidArgument;
+    hasRays_ = RayScene::isSupported(device);
     sf::Result result = environment_.init(device, kSky);
     if (result == sf::Result::Ok) result = createShadowMap(device);
     if (result == sf::Result::Ok) result = uploadMeshes(device);
-    return result == sf::Result::Ok ? uploadMaterials(device) : result;
+    if (result == sf::Result::Ok) result = uploadMaterials(device);
+    return result == sf::Result::Ok && hasRays_ ? initRays(device) : result;
+}
+
+sf::Result GltfDemo::initRays(sf::Device& device) {
+    RayScene::Source source;
+    source.vertices = vertices_;
+    source.indices = indices_;
+    for (const Texture& texture : textures_) source.images.push_back(texture.view);
+    source.samplers = {samplers_.data(), samplers_.size()};
+    return rayScene_.init(device, *scene_, source);
 }
 
 sf::Result GltfDemo::createShadowMap(sf::Device& device) {
@@ -254,13 +266,17 @@ sf::Result GltfDemo::uploadMeshes(sf::Device& device) {
         const sf::Result result = device.createBuffer(desc, out);
         return result == sf::Result::Ok ? upload.buffer(*out, data, size, access) : result;
     };
-    sf::Result result = create("gltf vertices", scene_->vertices.data(),
-                               scene_->vertices.size() * sizeof(SceneVertex),
-                               sf::BufferUsage::Vertex, sf::Access::VertexRead, &vertices_);
+    const sf::BufferUsage rayUsage =
+        hasRays_ ? sf::BufferUsage::Storage | sf::BufferUsage::AccelInput : sf::BufferUsage::None;
+    const sf::Access rayAccess =
+        hasRays_ ? sf::Access::GraphicsRead | sf::Access::AccelInput : sf::Access::None;
+    sf::Result result = create(
+        "gltf vertices", scene_->vertices.data(), scene_->vertices.size() * sizeof(SceneVertex),
+        sf::BufferUsage::Vertex | rayUsage, sf::Access::VertexRead | rayAccess, &vertices_);
     if (result != sf::Result::Ok) return result;
     result =
         create("gltf indices", scene_->indices.data(), scene_->indices.size() * sizeof(uint32_t),
-               sf::BufferUsage::Index, sf::Access::IndexRead, &indices_);
+               sf::BufferUsage::Index | rayUsage, sf::Access::IndexRead | rayAccess, &indices_);
     if (result != sf::Result::Ok) return result;
 
     std::vector<uint8_t> materials(scene_->materials.size() * sf::kUniformAlignment);
@@ -328,6 +344,8 @@ sf::Result GltfDemo::setShaders(sf::Device& device, sf::Span<const sf::ShaderPro
 void GltfDemo::destroy(sf::Device& device, Programs& programs) {
     for (Pipelines* pipelines : {&programs.main, &programs.shadow}) {
         for (const sf::PipelineHandle pipeline : pipelines->variants) device.destroy(pipeline);
+        for (const sf::PipelineHandle pipeline : pipelines->rayVariants) device.destroy(pipeline);
+        device.destroy(pipelines->rays);
         for (const sf::BindGroupHandle group : pipelines->materials) device.destroy(group);
         device.destroy(pipelines->shared);
         pipelines->layout.shutdown(device);
@@ -391,11 +409,15 @@ sf::Result GltfDemo::createShadow(sf::Device& device, const sf::ShaderProgram& p
 
 sf::Result GltfDemo::createMain(sf::Device& device, const sf::ShaderProgram& program,
                                 sf::Format format, Programs* programs) const {
-    if (program.groups.size() != 2 || program.groups[0].entries.size() != 7 ||
+    // WebGPU has no group for rays
+    if (program.groups.size() < 2 || program.groups[0].entries.size() != 7 ||
         program.groups[1].entries.size() != 11 || program.paramsBytes == 0 ||
         program.pushConstantBytes != sizeof(Draw::rows) ||
-        !findFloat(program, "lightTurn", &programs->lightTurnOffset) ||
-        !findFloat(program, "lightHeight", &programs->lightHeightOffset)) {
+        !findParam(program, "lightTurn", sf::ParamType::Float, &programs->lightTurnOffset) ||
+        !findParam(program, "lightHeight", sf::ParamType::Float, &programs->lightHeightOffset) ||
+        (hasRays_ &&
+         (program.groups.size() != 3 || program.groups[2].entries.size() != 4 ||
+          !findParam(program, "rayShadows", sf::ParamType::Bool, &programs->rayShadowsOffset)))) {
         return sf::Result::InvalidArgument;
     }
     programs->encodeSrgb =
@@ -421,6 +443,9 @@ sf::Result GltfDemo::createMain(sf::Device& device, const sf::ShaderProgram& pro
     group.entries = entries;
     result = device.createBindGroup(group, &out->shared);
     if (result == sf::Result::Ok) result = createMaterialGroups(device, false, out);
+    if (result == sf::Result::Ok && hasRays_) {
+        result = rayScene_.createBindGroup(device, out->layout.group(2), &out->rays);
+    }
     if (result != sf::Result::Ok) return result;
 
     sf::VertexBufferLayout buffers[1];
@@ -444,9 +469,7 @@ sf::Result GltfDemo::createMain(sf::Device& device, const sf::ShaderProgram& pro
     sf::ColorTargetState targets[1];
     targets[0].format = format;
     sf::RenderPipelineDesc desc;
-    desc.name = "gltf";
     desc.vertex = shaderCode(program, "vertexMain");
-    desc.fragment = shaderCode(program, "fragmentMain");
     desc.layout = out->layout.pipelineLayout();
     desc.vertexBuffers = buffers;
     desc.vertexAttributes = attributes;
@@ -461,7 +484,14 @@ sf::Result GltfDemo::createMain(sf::Device& device, const sf::ShaderProgram& pro
         desc.depthWrite = !blended;
         desc.cull = (draw.variant & kDoubleSided) != 0 ? sf::CullMode::None : sf::CullMode::Back;
         desc.frontCounterClockwise = (draw.variant & kMirrored) == 0;
+        desc.name = "gltf";
+        desc.fragment = shaderCode(program, "fragmentMain");
         result = device.createRenderPipeline(desc, &pipeline);
+        if (result == sf::Result::Ok && hasRays_) {
+            desc.name = "gltf with rays";
+            desc.fragment = shaderCode(program, "fragmentRays");
+            result = device.createRenderPipeline(desc, &out->rayVariants[draw.variant]);
+        }
         if (result != sf::Result::Ok) return result;
     }
 
@@ -532,6 +562,7 @@ void GltfDemo::destroyDepth(sf::Device& device) {
 void GltfDemo::shutdown(sf::Device& device) {
     destroyDepth(device);
     destroy(device, programs_);
+    rayScene_.shutdown(device);
     environment_.shutdown(device);
     for (sf::TextureViewHandle& layer : shadowLayers_) device.destroy(std::exchange(layer, {}));
     device.destroy(shadows_.view);
@@ -539,6 +570,7 @@ void GltfDemo::shutdown(sf::Device& device) {
     device.destroy(shadowSampler_);
     shadows_ = {};
     shadowSampler_ = {};
+    shadowsDrawn_ = false;
     for (const Texture& texture : textures_) {
         device.destroy(texture.view);
         device.destroy(texture.texture);
@@ -561,7 +593,14 @@ void GltfDemo::record(sf::CommandList& cmd, const DemoFrame& frame, const DemoTa
     const sf::Vec3 light =
         lightDirection(values, programs_.lightTurnOffset, programs_.lightHeightOffset);
     const std::array<Cascade, kCascades> cascades = fitCascades(camera, aspect, light, sphere_);
-    recordShadows(cmd, cascades, *target.timer);
+    uint32_t rayShadows = 0;
+    if (hasRays_) {
+        std::memcpy(&rayShadows, &values[programs_.rayShadowsOffset], sizeof(rayShadows));
+    }
+    const DrawKind kind = rayShadows != 0 ? DrawKind::Traced : DrawKind::Mapped;
+    // the maps are always bound, so they're drawn once even if rays are on
+    if (kind == DrawKind::Mapped || !shadowsDrawn_) recordShadows(cmd, cascades, *target.timer);
+    shadowsDrawn_ = true;
 
     ViewConstants constants;
     constants.clipFromWorld = sf::cameraMatrices(camera, aspect).viewProj;
@@ -613,13 +652,13 @@ void GltfDemo::record(sf::CommandList& cmd, const DemoFrame& frame, const DemoTa
     if (params.cpu && view.cpu) {
         const uint32_t offsets[] = {static_cast<uint32_t>(params.offset),
                                     static_cast<uint32_t>(view.offset)};
-        recordDraws(cmd, programs_.main, false, 0, opaqueCount_, offsets);
+        recordDraws(cmd, programs_.main, kind, 0, opaqueCount_, offsets);
         cmd.setPipeline(programs_.sky);
         cmd.setBindGroup(0, programs_.main.shared, offsets);
         sf::DrawArgs sky;
         sky.vertexCount = 3;
         cmd.draw(sky);
-        recordDraws(cmd, programs_.main, false, opaqueCount_, draws_.size(), offsets);
+        recordDraws(cmd, programs_.main, kind, opaqueCount_, draws_.size(), offsets);
     }
     cmd.endRenderPass();
 }
@@ -643,7 +682,7 @@ void GltfDemo::recordShadows(sf::CommandList& cmd, const std::array<Cascade, kCa
         if (view.cpu) {
             std::memcpy(view.cpu, &cascades[i].clipFromWorld, sizeof(sf::Mat4));
             const uint32_t offsets[] = {static_cast<uint32_t>(view.offset)};
-            recordDraws(cmd, programs_.shadow, true, 0, opaqueCount_, offsets);
+            recordDraws(cmd, programs_.shadow, DrawKind::Shadow, 0, opaqueCount_, offsets);
         }
         cmd.endRenderPass();
     }
@@ -652,7 +691,7 @@ void GltfDemo::recordShadows(sf::CommandList& cmd, const std::array<Cascade, kCa
     cmd.barrier({}, barrier);
 }
 
-void GltfDemo::recordDraws(sf::CommandList& cmd, const Pipelines& pipelines, bool forShadow,
+void GltfDemo::recordDraws(sf::CommandList& cmd, const Pipelines& pipelines, DrawKind kind,
                            size_t first, size_t last, sf::Span<const uint32_t> offsets) const {
     cmd.setVertexBuffer(0, vertices_, 0);
     cmd.setIndexBuffer(indices_, 0, sf::IndexType::Uint32);
@@ -660,11 +699,13 @@ void GltfDemo::recordDraws(sf::CommandList& cmd, const Pipelines& pipelines, boo
     uint32_t material = 0;
     for (size_t i = first; i < last; ++i) {
         const Draw& draw = draws_[i];
-        const size_t wanted = forShadow ? draw.shadowVariant : draw.variant;
+        const size_t wanted = kind == DrawKind::Shadow ? draw.shadowVariant : draw.variant;
         const bool newPipeline = wanted != variant;
         if (newPipeline) {
-            cmd.setPipeline(pipelines.variants[wanted]);
+            const bool traced = kind == DrawKind::Traced;
+            cmd.setPipeline(traced ? pipelines.rayVariants[wanted] : pipelines.variants[wanted]);
             cmd.setBindGroup(0, pipelines.shared, offsets);
+            if (traced) cmd.setBindGroup(2, pipelines.rays, {});
         }
         if (newPipeline || draw.mesh.material != material) {
             const uint32_t materialOffsets[] = {0};

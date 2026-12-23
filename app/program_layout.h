@@ -5,7 +5,7 @@
 #include "sameframe/rhi.h"
 #include "shader/shader_compiler.h"
 
-// the bind group layouts for a compiled shader
+// the bind group layouts for a compiled shader, without what this GPU can't do
 class ProgramLayout {
 public:
     sameframe::Result init(sameframe::Device& device, const sameframe::ShaderProgram& program);

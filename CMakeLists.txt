@@ -200,6 +200,8 @@ add_library(sameframe_demos STATIC
   app/offscreen.h
   app/program_layout.cpp
   app/program_layout.h
+  app/ray_scene.cpp
+  app/ray_scene.h
   app/shader_params.cpp
   app/shader_params.h
   app/shader_check.cpp

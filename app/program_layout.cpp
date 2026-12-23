@@ -1,5 +1,7 @@
 #include "program_layout.h"
 
+#include <algorithm>
+
 namespace sf = sameframe;
 
 namespace {
@@ -13,13 +15,22 @@ sf::ShaderCode codeOf(const sf::ShaderEntryPoint* entry) {
     return code;
 }
 
+bool tracesRays(const sf::ShaderGroup& group) {
+    return std::any_of(group.entries.begin(), group.entries.end(), [](const auto& entry) {
+        return entry.type == sf::BindingType::AccelStruct;
+    });
+}
+
 }
 
 sf::Result ProgramLayout::init(sf::Device& device, const sf::ShaderProgram& program) {
     pushConstantBytes_ = program.pushConstantBytes;
     pushConstantNativeSlot_ = program.pushConstantNativeSlot;
-    bindless_ = program.bindless;
+    const sf::Feature features = device.caps().features;
+    bindless_ = program.bindless && sf::hasAny(features, sf::Feature::Bindless);
     for (const sf::ShaderGroup& group : program.groups) {
+        // some entry points can still work without it, if it's the last group
+        if (tracesRays(group) && !sf::hasAny(features, sf::Feature::RayQuery)) break;
         sf::BindGroupLayoutDesc desc;
         desc.name = group.name.c_str();
         desc.nativeSpace = group.nativeSpace;
