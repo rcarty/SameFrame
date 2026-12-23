@@ -78,6 +78,18 @@ sameframe --time times.csv                   # every time measured, and a graph 
 
 `image_compare a.png b.png --heat-map diff.png` compares any two images.
 
+### Hunting for shader bugs
+
+```sh
+shader_hunt hunt --minutes 60
+```
+
+This writes random Slang compute shaders and runs each one on every backend. It works out the right answers on the CPU, so it catches a bug even if every backend makes the same mistake. The shaders only use whole numbers, and steer clear of anything without one right answer, such as dividing by zero.
+
+When one goes wrong, it takes bits out until only the cause is left, then saves it in `hunt/findings` with a guess at who to blame. `hunt/summary.md` counts them. Crashes and hangs only lose the shader that caused them. Stop it with Ctrl+C, and run it again to carry on.
+
+`shader_hunt --case hunt/findings/12` runs one again, and `--show 12` prints the shader that seed 12 makes. `--plant wrong` puts a mistake in on purpose, to see it get caught.
+
 ### GPU reports
 
 ```sh

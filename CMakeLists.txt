@@ -314,6 +314,36 @@ add_executable(shader_pack tools/shader_pack/main.cpp)
 target_link_libraries(shader_pack PRIVATE sameframe_shader)
 sameframe_options(shader_pack)
 
+add_library(shader_hunt_core STATIC
+  tools/shader_hunt/case_files.cpp
+  tools/shader_hunt/case_files.h
+  tools/shader_hunt/evaluate.cpp
+  tools/shader_hunt/generate.cpp
+  tools/shader_hunt/generate.h
+  tools/shader_hunt/print.cpp
+  tools/shader_hunt/program.cpp
+  tools/shader_hunt/program.h
+  tools/shader_hunt/shrink.cpp
+  tools/shader_hunt/shrink.h)
+target_include_directories(shader_hunt_core PUBLIC tools/shader_hunt)
+sameframe_options(shader_hunt_core)
+
+add_executable(shader_hunt
+  tools/shader_hunt/gpu_runner.cpp
+  tools/shader_hunt/gpu_runner.h
+  tools/shader_hunt/hunter.cpp
+  tools/shader_hunt/hunter.h
+  tools/shader_hunt/main.cpp
+  tools/shader_hunt/report.cpp
+  tools/shader_hunt/report.h
+  tools/shader_hunt/runner.cpp
+  tools/shader_hunt/runner.h
+  tools/shader_hunt/worker.cpp
+  tools/shader_hunt/worker.h)
+target_include_directories(shader_hunt PRIVATE tests)
+target_link_libraries(shader_hunt PRIVATE shader_hunt_core sameframe_demos)
+sameframe_options(shader_hunt)
+
 add_custom_target(sponza COMMAND ${CMAKE_COMMAND} -DFOLDER=${CMAKE_SOURCE_DIR}/scenes/sponza
   -P ${CMAKE_SOURCE_DIR}/cmake/get_sponza.cmake VERBATIM)
 
@@ -504,3 +534,12 @@ add_executable(shader_program_test tests/shader_program_test.cpp)
 target_link_libraries(shader_program_test PRIVATE sameframe_shader)
 sameframe_options(shader_program_test)
 add_test(NAME shader_program COMMAND shader_program_test "${CMAKE_SOURCE_DIR}/shaders")
+
+add_executable(shader_hunt_test tests/shader_hunt_test.cpp)
+target_link_libraries(shader_hunt_test PRIVATE shader_hunt_core)
+sameframe_options(shader_hunt_test)
+add_test(NAME shader_hunt COMMAND shader_hunt_test)
+add_test(NAME shader_hunt_cli
+  COMMAND ${CMAKE_COMMAND} -DTOOL=$<TARGET_FILE:shader_hunt>
+          -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/shader_hunt_cli.cmake)
+set_tests_properties(shader_hunt_cli PROPERTIES SKIP_REGULAR_EXPRESSION "the workers can't start")
