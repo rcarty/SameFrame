@@ -2,7 +2,7 @@
 
 A graphics testbed that draws the same frame through Vulkan, D3D12, WebGPU, OpenGL and Metal, side by side, so the APIs can be compared. Shaders are written once in Slang.
 
-It's early days. So far it spins a grid of cubes with Vulkan, WebGPU, OpenGL and, on Windows, D3D12, all at once in one window. Start with [the RHI header](include/sameframe/rhi.h).
+It's early days. Vulkan, WebGPU, OpenGL and, on Windows, D3D12 all work at once in one window, and WebGPU works in Chrome too. Metal is next. Start with [the RHI header](include/sameframe/rhi.h).
 
 ## Setup
 
