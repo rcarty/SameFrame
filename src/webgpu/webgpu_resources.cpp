@@ -344,6 +344,10 @@ Result WebgpuDevice::createBindGroup(const BindGroupDesc& desc, BindGroupHandle*
 }
 
 Result WebgpuDevice::createPipelineLayout(const PipelineLayout& desc, WGPUPipelineLayout* out) {
+    if (desc.bindless) {
+        log(LogLevel::Error, "a bindless pipeline needs Feature::Bindless");
+        return Result::Unsupported;
+    }
     if (desc.groups.count > kMaxBindGroups || desc.pushConstantBytes > kMaxPushConstantBytes ||
         desc.pushConstantBytes % 4 != 0) {
         log(LogLevel::Error, "pipeline has too many bind groups or a bad push constant size");

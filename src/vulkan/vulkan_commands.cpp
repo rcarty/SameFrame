@@ -333,6 +333,10 @@ void VulkanCommandList::setPipeline(PipelineHandle pipeline) {
     if (!require(compute ? State::ComputePass : State::RenderPass, "setPipeline()")) return;
     pipeline_ = *found;
     device_.vk.vkCmdBindPipeline(cmd_, found->bindPoint, found->pipeline);
+    if (!found->bindless) return;
+    VkDescriptorSet set = device_.bindlessSet();
+    device_.vk.vkCmdBindDescriptorSets(cmd_, found->bindPoint, found->layout, kMaxBindGroups, 1,
+                                       &set, 0, nullptr);
 }
 
 void VulkanCommandList::setBindGroup(uint32_t index, BindGroupHandle group,

@@ -14,6 +14,17 @@
 namespace sameframe {
 
 constexpr uint32_t kFramesInFlight = 2;
+constexpr uint32_t kNoIndex = UINT32_MAX;
+
+// the bindings in shaders/bindless.slang, which are Slang's BindlessDescriptorOptions.None
+enum class BindlessKind : uint8_t { Sampler, SampledTexture, StorageTexture, StorageBuffer };
+constexpr size_t kBindlessKinds = 4;
+constexpr uint32_t kBindlessCounts[kBindlessKinds] = {1024, 16384, 16384, 16384};
+
+struct BindlessSlot {
+    BindlessKind kind = BindlessKind::Sampler;
+    uint32_t index = kNoIndex;
+};
 
 struct VulkanBuffer {
     VkBuffer buffer = VK_NULL_HANDLE;
@@ -21,6 +32,7 @@ struct VulkanBuffer {
     void* mapped = nullptr;
     uint64_t size = 0;
     Memory memory = Memory::Device;
+    uint32_t bindless = kNoIndex;
 };
 
 struct VulkanTexture {
@@ -36,10 +48,13 @@ struct VulkanTextureView {
     Format format = Format::Unknown;
     uint32_t width = 0;
     uint32_t height = 0;
+    uint32_t bindlessRead = kNoIndex;
+    uint32_t bindlessWrite = kNoIndex;
 };
 
 struct VulkanSampler {
     VkSampler sampler = VK_NULL_HANDLE;
+    uint32_t bindless = kNoIndex;
 };
 
 struct VulkanBindGroupLayout {
@@ -58,6 +73,7 @@ struct VulkanPipeline {
     VkPipelineLayout layout = VK_NULL_HANDLE;
     VkPipelineBindPoint bindPoint = VK_PIPELINE_BIND_POINT_COMPUTE;
     VkShaderStageFlags pushConstantStages = 0;
+    bool bindless = false;
 };
 
 struct VulkanTimestampHeap {
@@ -92,6 +108,11 @@ struct Garbage {
     std::vector<VulkanBindGroup> groups;
     std::vector<VulkanPipeline> pipelines;
     std::vector<VkQueryPool> queryPools;
+    std::vector<BindlessSlot> bindless;
+
+    void add(BindlessKind kind, uint32_t index) {
+        if (index != kNoIndex) bindless.push_back({kind, index});
+    }
 };
 
 struct AccessInfo {
@@ -231,6 +252,7 @@ public:
     Result check(VkResult result, const char* what);
     void setName(VkObjectType type, uint64_t object, const char* name);
     TransientAlloc allocTransient(uint64_t size, uint32_t alignment);
+    VkDescriptorSet bindlessSet() const { return bindlessSet_; }
 
     VkDevice device = VK_NULL_HANDLE;
     VolkDeviceTable vk = {};
@@ -255,6 +277,11 @@ private:
         Garbage garbage;
     };
 
+    struct BindlessArray {
+        uint32_t used = 0;
+        std::vector<uint32_t> free;
+    };
+
     struct PendingRead {
         uint64_t submitValue = 0;
         BufferHandle buffer;
@@ -269,6 +296,9 @@ private:
     Result pickAdapter(const DeviceDesc& desc);
     Result createLogicalDevice(const DeviceDesc& desc);
     void fillCaps();
+    Result createBindlessSet();
+    BindlessIndex addBindless(BindlessKind kind, const VkDescriptorBufferInfo* buffer,
+                              const VkDescriptorImageInfo* image);
     Result allocateBuffer(const BufferDesc& desc, bool cpuWrites, BufferHandle* out);
     Result createPipelineLayout(const PipelineLayout& desc, VkShaderStageFlags stages,
                                 VkPipelineLayout* out);
@@ -299,6 +329,12 @@ private:
 
     std::vector<VkDescriptorPool> descriptorPools_;
     std::mutex descriptorMutex_;
+
+    VkDescriptorPool bindlessPool_ = VK_NULL_HANDLE;
+    VkDescriptorSetLayout bindlessLayout_ = VK_NULL_HANDLE;
+    VkDescriptorSetLayout emptyLayout_ = VK_NULL_HANDLE;  // fills unused bind groups
+    VkDescriptorSet bindlessSet_ = VK_NULL_HANDLE;
+    BindlessArray bindlessArrays_[kBindlessKinds];
 
     BufferHandle transientBuffer_;
     char* transientMapped_ = nullptr;

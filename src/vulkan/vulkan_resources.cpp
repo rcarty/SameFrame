@@ -9,6 +9,18 @@ namespace {
 
 constexpr uint32_t kSetsPerPool = 1024;
 
+struct BindlessBinding {
+    uint32_t binding;
+    VkDescriptorType type;
+};
+
+constexpr BindlessBinding kBindless[kBindlessKinds] = {
+    {0, VK_DESCRIPTOR_TYPE_SAMPLER},
+    {2, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE},
+    {3, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE},
+    {7, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER},
+};
+
 VkBufferUsageFlags bufferUsage(BufferUsage usage) {
     VkBufferUsageFlags flags = 0;
     if (hasAny(usage, BufferUsage::CopySrc)) flags |= VK_BUFFER_USAGE_TRANSFER_SRC_BIT;
@@ -405,7 +417,13 @@ Result VulkanDevice::createPipelineLayout(const PipelineLayout& desc, VkShaderSt
         log(LogLevel::Error, "pipeline has too many bind groups or a bad push constant size");
         return Result::InvalidArgument;
     }
-    VkDescriptorSetLayout sets[kMaxBindGroups] = {};
+    if (desc.bindless && !bindlessSet_) {
+        log(LogLevel::Error, "a bindless pipeline needs Feature::Bindless");
+        return Result::Unsupported;
+    }
+    VkDescriptorSetLayout sets[kMaxBindGroups + 1] = {};
+    std::fill(std::begin(sets), std::end(sets), emptyLayout_);
+    sets[kMaxBindGroups] = bindlessLayout_;
     for (size_t i = 0; i < desc.groups.count; ++i) {
         const VulkanBindGroupLayout* layout = layouts.get(desc.groups[i]);
         if (!layout) {
@@ -417,7 +435,8 @@ Result VulkanDevice::createPipelineLayout(const PipelineLayout& desc, VkShaderSt
     const VkPushConstantRange range = {stages, 0, desc.pushConstantBytes};
     VkPipelineLayoutCreateInfo info = {};
     info.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO;
-    info.setLayoutCount = static_cast<uint32_t>(desc.groups.count);
+    info.setLayoutCount =
+        desc.bindless ? kMaxBindGroups + 1 : static_cast<uint32_t>(desc.groups.count);
     info.pSetLayouts = sets;
     info.pushConstantRangeCount = desc.pushConstantBytes > 0 ? 1 : 0;
     info.pPushConstantRanges = &range;
@@ -441,6 +460,7 @@ Result VulkanDevice::createComputePipeline(const ComputePipelineDesc& desc, Pipe
     VulkanPipeline pipeline;
     pipeline.bindPoint = VK_PIPELINE_BIND_POINT_COMPUTE;
     pipeline.pushConstantStages = VK_SHADER_STAGE_COMPUTE_BIT;
+    pipeline.bindless = desc.layout.bindless;
     VkShaderModule module = VK_NULL_HANDLE;
     Result result =
         createPipelineLayout(desc.layout, pipeline.pushConstantStages, &pipeline.layout);
@@ -478,6 +498,7 @@ Result VulkanDevice::createRenderPipeline(const RenderPipelineDesc& desc, Pipeli
     VulkanPipeline pipeline;
     pipeline.bindPoint = VK_PIPELINE_BIND_POINT_GRAPHICS;
     pipeline.pushConstantStages = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT;
+    pipeline.bindless = desc.layout.bindless;
 
     VkPipelineShaderStageCreateInfo stages[2] = {};
     uint32_t stageCount = 1;
@@ -628,7 +649,9 @@ Result VulkanDevice::pipelineStatus(PipelineHandle pipeline) {
 void VulkanDevice::destroy(BufferHandle handle) {
     const std::lock_guard<std::mutex> lock(garbageMutex_);
     VulkanBuffer item;
-    if (buffers.remove(handle, &item)) frames_[frameSlot_].garbage.buffers.push_back(item);
+    if (!buffers.remove(handle, &item)) return;
+    frames_[frameSlot_].garbage.buffers.push_back(item);
+    frames_[frameSlot_].garbage.add(BindlessKind::StorageBuffer, item.bindless);
 }
 
 void VulkanDevice::destroy(TextureHandle handle) {
@@ -641,15 +664,18 @@ void VulkanDevice::destroy(TextureHandle handle) {
 void VulkanDevice::destroy(TextureViewHandle handle) {
     const std::lock_guard<std::mutex> lock(garbageMutex_);
     VulkanTextureView item;
-    if (views.remove(handle, &item)) frames_[frameSlot_].garbage.views.push_back(item.view);
+    if (!views.remove(handle, &item)) return;
+    frames_[frameSlot_].garbage.views.push_back(item.view);
+    frames_[frameSlot_].garbage.add(BindlessKind::SampledTexture, item.bindlessRead);
+    frames_[frameSlot_].garbage.add(BindlessKind::StorageTexture, item.bindlessWrite);
 }
 
 void VulkanDevice::destroy(SamplerHandle handle) {
     const std::lock_guard<std::mutex> lock(garbageMutex_);
     VulkanSampler item;
-    if (samplers.remove(handle, &item)) {
-        frames_[frameSlot_].garbage.samplers.push_back(item.sampler);
-    }
+    if (!samplers.remove(handle, &item)) return;
+    frames_[frameSlot_].garbage.samplers.push_back(item.sampler);
+    frames_[frameSlot_].garbage.add(BindlessKind::Sampler, item.bindless);
 }
 
 void VulkanDevice::destroy(BindGroupLayoutHandle handle) {
@@ -678,20 +704,132 @@ void VulkanDevice::destroy(TimestampHeapHandle handle) {
     }
 }
 
-BindlessIndex VulkanDevice::bindlessIndex(TextureViewHandle /*view*/, bool /*writable*/) {
-    log(LogLevel::Error, "bindless isn't written yet for Vulkan");
-    return {};
+Result VulkanDevice::createBindlessSet() {
+    if (!hasAny(caps_.features, Feature::Bindless)) return Result::Ok;
+    VkDescriptorSetLayoutBinding bindings[kBindlessKinds] = {};
+    VkDescriptorBindingFlags flags[kBindlessKinds] = {};
+    VkDescriptorPoolSize sizes[kBindlessKinds] = {};
+    for (size_t i = 0; i < kBindlessKinds; ++i) {
+        bindings[i].binding = kBindless[i].binding;
+        bindings[i].descriptorType = kBindless[i].type;
+        bindings[i].descriptorCount = kBindlessCounts[i];
+        bindings[i].stageFlags = VK_SHADER_STAGE_ALL;
+        flags[i] = VK_DESCRIPTOR_BINDING_PARTIALLY_BOUND_BIT |
+                   VK_DESCRIPTOR_BINDING_UPDATE_AFTER_BIND_BIT |
+                   VK_DESCRIPTOR_BINDING_UPDATE_UNUSED_WHILE_PENDING_BIT;
+        sizes[i] = {kBindless[i].type, kBindlessCounts[i]};
+    }
+    VkDescriptorSetLayoutBindingFlagsCreateInfo flagsInfo = {};
+    flagsInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_BINDING_FLAGS_CREATE_INFO;
+    flagsInfo.bindingCount = static_cast<uint32_t>(kBindlessKinds);
+    flagsInfo.pBindingFlags = flags;
+    VkDescriptorSetLayoutCreateInfo layoutInfo = {};
+    layoutInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
+    Result result =
+        check(vk.vkCreateDescriptorSetLayout(device, &layoutInfo, nullptr, &emptyLayout_),
+              "vkCreateDescriptorSetLayout");
+    if (result != Result::Ok) return result;
+    layoutInfo.pNext = &flagsInfo;
+    layoutInfo.flags = VK_DESCRIPTOR_SET_LAYOUT_CREATE_UPDATE_AFTER_BIND_POOL_BIT;
+    layoutInfo.bindingCount = static_cast<uint32_t>(kBindlessKinds);
+    layoutInfo.pBindings = bindings;
+    result = check(vk.vkCreateDescriptorSetLayout(device, &layoutInfo, nullptr, &bindlessLayout_),
+                   "vkCreateDescriptorSetLayout");
+    if (result != Result::Ok) return result;
+
+    VkDescriptorPoolCreateInfo poolInfo = {};
+    poolInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO;
+    poolInfo.flags = VK_DESCRIPTOR_POOL_CREATE_UPDATE_AFTER_BIND_BIT;
+    poolInfo.maxSets = 1;
+    poolInfo.poolSizeCount = static_cast<uint32_t>(kBindlessKinds);
+    poolInfo.pPoolSizes = sizes;
+    result = check(vk.vkCreateDescriptorPool(device, &poolInfo, nullptr, &bindlessPool_),
+                   "vkCreateDescriptorPool");
+    if (result != Result::Ok) return result;
+    VkDescriptorSetAllocateInfo info = {};
+    info.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO;
+    info.descriptorPool = bindlessPool_;
+    info.descriptorSetCount = 1;
+    info.pSetLayouts = &bindlessLayout_;
+    result = check(vk.vkAllocateDescriptorSets(device, &info, &bindlessSet_),
+                   "vkAllocateDescriptorSets");
+    if (result != Result::Ok) return result;
+    setName(VK_OBJECT_TYPE_DESCRIPTOR_SET, reinterpret_cast<uint64_t>(bindlessSet_), "bindless");
+    return Result::Ok;
 }
 
-BindlessIndex VulkanDevice::bindlessIndex(SamplerHandle /*sampler*/) {
-    log(LogLevel::Error, "bindless isn't written yet for Vulkan");
-    return {};
+BindlessIndex VulkanDevice::addBindless(BindlessKind kind, const VkDescriptorBufferInfo* buffer,
+                                        const VkDescriptorImageInfo* image) {
+    const auto which = static_cast<size_t>(kind);
+    BindlessArray& array = bindlessArrays_[which];
+    BindlessIndex result;
+    if (!bindlessSet_ || (array.free.empty() && array.used == kBindlessCounts[which])) {
+        log(LogLevel::Error, "bindlessIndex() needs Feature::Bindless and a free slot");
+        return result;
+    }
+    if (array.free.empty()) {
+        result.value = array.used++;
+    } else {
+        result.value = array.free.back();
+        array.free.pop_back();
+    }
+    VkWriteDescriptorSet write = {};
+    write.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+    write.dstSet = bindlessSet_;
+    write.dstBinding = kBindless[which].binding;
+    write.dstArrayElement = static_cast<uint32_t>(result.value);
+    write.descriptorCount = 1;
+    write.descriptorType = kBindless[which].type;
+    write.pBufferInfo = buffer;
+    write.pImageInfo = image;
+    vk.vkUpdateDescriptorSets(device, 1, &write, 0, nullptr);
+    return result;
 }
 
-BindlessIndex VulkanDevice::bindlessIndex(BufferHandle /*buffer*/, uint32_t /*structStride*/,
+BindlessIndex VulkanDevice::bindlessIndex(TextureViewHandle handle, bool writable) {
+    VulkanTextureView* view = views.get(handle);
+    if (!view) {
+        log(LogLevel::Error, "bindlessIndex() got a view that doesn't exist");
+        return {};
+    }
+    uint32_t& known = writable ? view->bindlessWrite : view->bindlessRead;
+    if (known != kNoIndex) return {known};
+    VkDescriptorImageInfo info = {};
+    info.imageView = view->view;
+    info.imageLayout = writable ? VK_IMAGE_LAYOUT_GENERAL : VK_IMAGE_LAYOUT_READ_ONLY_OPTIMAL;
+    const BindlessIndex index = addBindless(
+        writable ? BindlessKind::StorageTexture : BindlessKind::SampledTexture, nullptr, &info);
+    if (index) known = static_cast<uint32_t>(index.value);
+    return index;
+}
+
+BindlessIndex VulkanDevice::bindlessIndex(SamplerHandle handle) {
+    VulkanSampler* sampler = samplers.get(handle);
+    if (!sampler) {
+        log(LogLevel::Error, "bindlessIndex() got a sampler that doesn't exist");
+        return {};
+    }
+    if (sampler->bindless != kNoIndex) return {sampler->bindless};
+    VkDescriptorImageInfo info = {};
+    info.sampler = sampler->sampler;
+    const BindlessIndex index = addBindless(BindlessKind::Sampler, nullptr, &info);
+    if (index) sampler->bindless = static_cast<uint32_t>(index.value);
+    return index;
+}
+
+// one descriptor does for every stride, and for reading and writing
+BindlessIndex VulkanDevice::bindlessIndex(BufferHandle handle, uint32_t /*structStride*/,
                                           bool /*writable*/) {
-    log(LogLevel::Error, "bindless isn't written yet for Vulkan");
-    return {};
+    VulkanBuffer* buffer = buffers.get(handle);
+    if (!buffer) {
+        log(LogLevel::Error, "bindlessIndex() got a buffer that doesn't exist");
+        return {};
+    }
+    if (buffer->bindless != kNoIndex) return {buffer->bindless};
+    const VkDescriptorBufferInfo info = {buffer->buffer, 0, VK_WHOLE_SIZE};
+    const BindlessIndex index = addBindless(BindlessKind::StorageBuffer, &info, nullptr);
+    if (index) buffer->bindless = static_cast<uint32_t>(index.value);
+    return index;
 }
 
 }

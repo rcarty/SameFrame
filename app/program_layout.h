@@ -18,6 +18,7 @@ private:
     std::vector<sameframe::BindGroupLayoutHandle> groups_;
     uint32_t pushConstantBytes_ = 0;
     uint32_t pushConstantNativeSlot_ = 0;
+    bool bindless_ = false;
 };
 
 // empty if there's no entry point like that

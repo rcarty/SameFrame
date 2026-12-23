@@ -18,6 +18,7 @@ sf::ShaderCode codeOf(const sf::ShaderEntryPoint* entry) {
 sf::Result ProgramLayout::init(sf::Device& device, const sf::ShaderProgram& program) {
     pushConstantBytes_ = program.pushConstantBytes;
     pushConstantNativeSlot_ = program.pushConstantNativeSlot;
+    bindless_ = program.bindless;
     for (const sf::ShaderGroup& group : program.groups) {
         sf::BindGroupLayoutDesc desc;
         desc.name = group.name.c_str();
@@ -44,6 +45,7 @@ sf::PipelineLayout ProgramLayout::pipelineLayout() const {
     layout.groups = {groups_.data(), groups_.size()};
     layout.pushConstantBytes = pushConstantBytes_;
     layout.pushConstantNativeSlot = pushConstantNativeSlot_;
+    layout.bindless = bindless_;
     return layout;
 }
 

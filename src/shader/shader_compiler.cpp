@@ -248,6 +248,16 @@ bool readLayout(slang::ProgramLayout* layout, Backend backend, ShaderProgram* ou
     return true;
 }
 
+bool usesBindless(slang::IComponentType* program, SlangInt entry) {
+    Slang::ComPtr<slang::IMetadata> metadata;
+    if (SLANG_FAILED(program->getEntryPointMetadata(entry, 0, metadata.writeRef())) || !metadata) {
+        return false;
+    }
+    auto* bindless = static_cast<slang::IBindlessResourceMetadata*>(
+        metadata->castAs(slang::IBindlessResourceMetadata::getTypeGuid()));
+    return bindless && bindless->usesBindlessResourceHeap();
+}
+
 }
 
 struct ShaderCompiler::Impl {
@@ -271,14 +281,16 @@ bool ShaderCompiler::compile(Backend backend, const char* name, ShaderProgram* o
         return fail(messages, name, "can't start Slang");
     }
     const Target format = targetFor(backend);
-    slang::CompilerOptionEntry options[1];
+    slang::CompilerOptionEntry options[2];
     options[0].name = slang::CompilerOptionName::VulkanUseEntryPointName;
     options[0].value.intValue0 = 1;
+    options[1].name = slang::CompilerOptionName::BindlessSpaceIndex;
+    options[1].value.intValue0 = static_cast<int>(kMaxBindGroups);
     slang::TargetDesc target;
     target.format = format.format;
     target.profile = impl_->global->findProfile(format.profile);
     target.compilerOptionEntries = options;
-    target.compilerOptionEntryCount = 1;
+    target.compilerOptionEntryCount = 2;
     const char* const paths[] = {impl_->directory.c_str()};
     slang::SessionDesc desc;
     desc.targets = &target;
@@ -286,6 +298,10 @@ bool ShaderCompiler::compile(Backend backend, const char* name, ShaderProgram* o
     desc.defaultMatrixLayoutMode = SLANG_MATRIX_LAYOUT_COLUMN_MAJOR;
     desc.searchPaths = paths;
     desc.searchPathCount = 1;
+    const slang::PreprocessorMacroDesc macros[] = {
+        {"BINDLESS", backend == Backend::WebGPU ? "0" : "1"}};
+    desc.preprocessorMacros = macros;
+    desc.preprocessorMacroCount = 1;
 
     // a new session each time, because a session never rereads a file
     Slang::ComPtr<slang::ISession> session;
@@ -327,6 +343,10 @@ bool ShaderCompiler::compile(Backend backend, const char* name, ShaderProgram* o
         if (SLANG_FAILED(result) || !code) return false;
         const auto* bytes = static_cast<const uint8_t*>(code->getBufferPointer());
         program.entryPoints[i].code.assign(bytes, bytes + code->getBufferSize());
+        program.bindless = program.bindless || usesBindless(linked, static_cast<SlangInt>(i));
+    }
+    if (program.bindless && backend == Backend::WebGPU) {
+        return fail(messages, name, "WebGPU has no bindless, so keep handles inside #if BINDLESS");
     }
     for (SlangInt32 i = 0; i < module->getDependencyFileCount(); ++i) {
         program.files.emplace_back(module->getDependencyFilePath(i));

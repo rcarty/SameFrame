@@ -5,7 +5,7 @@
 namespace sameframe {
 
 HRESULT DescriptorHeap::init(ID3D12Device* device, D3D12_DESCRIPTOR_HEAP_TYPE type,
-                             uint32_t capacity, bool shaderVisible) {
+                             uint32_t capacity, bool shaderVisible, uint32_t bindlessCount) {
     D3D12_DESCRIPTOR_HEAP_DESC desc = {};
     desc.Type = type;
     desc.NumDescriptors = capacity;
@@ -16,19 +16,30 @@ HRESULT DescriptorHeap::init(ID3D12Device* device, D3D12_DESCRIPTOR_HEAP_TYPE ty
     cpuStart_ = heap_->GetCPUDescriptorHandleForHeapStart();
     if (shaderVisible) gpuStart_ = heap_->GetGPUDescriptorHandleForHeapStart();
     stride_ = device->GetDescriptorHandleIncrementSize(type);
-    free_.push_back({0, capacity});
+    bindlessStart_ = capacity - bindlessCount;
+    free_.push_back({0, bindlessStart_});
+    if (bindlessCount > 0) freeBindless_.push_back({bindlessStart_, bindlessCount});
     return S_OK;
 }
 
 uint32_t DescriptorHeap::allocate(uint32_t count) {
     if (count == 0) return 0;
     const std::lock_guard<std::mutex> lock(mutex_);
-    for (auto range = free_.begin(); range != free_.end(); ++range) {
+    return take(free_, count);
+}
+
+uint32_t DescriptorHeap::allocateBindless() {
+    const std::lock_guard<std::mutex> lock(mutex_);
+    return take(freeBindless_, 1);
+}
+
+uint32_t DescriptorHeap::take(std::vector<Range>& free, uint32_t count) {
+    for (auto range = free.begin(); range != free.end(); ++range) {
         if (range->count < count) continue;
         const uint32_t first = range->first;
         range->first += count;
         range->count -= count;
-        if (range->count == 0) free_.erase(range);
+        if (range->count == 0) free.erase(range);
         return first;
     }
     return kNoIndex;
@@ -37,16 +48,17 @@ uint32_t DescriptorHeap::allocate(uint32_t count) {
 void DescriptorHeap::release(uint32_t first, uint32_t count) {
     if (count == 0 || first == kNoIndex) return;
     const std::lock_guard<std::mutex> lock(mutex_);
-    auto next = std::lower_bound(free_.begin(), free_.end(), first,
+    std::vector<Range>& free = first < bindlessStart_ ? free_ : freeBindless_;
+    auto next = std::lower_bound(free.begin(), free.end(), first,
                                  [](const Range& range, uint32_t at) { return range.first < at; });
-    next = free_.insert(next, {first, count});
-    if (next + 1 != free_.end() && next->first + next->count == (next + 1)->first) {
+    next = free.insert(next, {first, count});
+    if (next + 1 != free.end() && next->first + next->count == (next + 1)->first) {
         next->count += (next + 1)->count;
-        free_.erase(next + 1);
+        free.erase(next + 1);
     }
-    if (next != free_.begin() && (next - 1)->first + (next - 1)->count == next->first) {
+    if (next != free.begin() && (next - 1)->first + (next - 1)->count == next->first) {
         (next - 1)->count += next->count;
-        free_.erase(next);
+        free.erase(next);
     }
 }
 

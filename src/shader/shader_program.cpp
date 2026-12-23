@@ -8,7 +8,7 @@ namespace sameframe {
 
 namespace {
 
-constexpr uint32_t kMagic = 0x31504653;  // "SFP1"
+constexpr uint32_t kMagic = 0x32504653;  // "SFP2"
 
 class Writer {
 public:
@@ -83,6 +83,7 @@ void visit(Archive& archive, Program& program) {
     }
     archive.value(program.pushConstantBytes);
     archive.value(program.pushConstantNativeSlot);
+    archive.value(program.bindless);
     archive.value(program.paramsBytes);
     archive.count(program.params);
     for (auto& param : program.params) {

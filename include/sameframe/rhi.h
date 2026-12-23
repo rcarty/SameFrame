@@ -295,7 +295,9 @@ struct BindGroupDesc {
 
 // a heap index or a Metal resource ID, so never do maths on it
 struct BindlessIndex {
-    uint64_t value = 0;
+    uint64_t value = UINT64_MAX;  // null
+
+    constexpr explicit operator bool() const { return value != UINT64_MAX; }
 };
 
 struct ShaderCode {
@@ -307,6 +309,7 @@ struct PipelineLayout {
     Span<const BindGroupLayoutHandle> groups;
     uint32_t pushConstantBytes = 0;
     uint32_t pushConstantNativeSlot = 0;  // D3D12 register or Metal buffer index
+    bool bindless = false;                // needs Feature::Bindless
 };
 
 struct ComputePipelineDesc {
@@ -578,6 +581,8 @@ public:
     virtual void destroy(PipelineHandle handle) = 0;
     virtual void destroy(TimestampHeapHandle handle) = 0;
 
+    // the same index each time, until the resource is destroyed
+    // validation can't see what a shader reaches this way, so take care with barriers
     virtual BindlessIndex bindlessIndex(TextureViewHandle view, bool writable) = 0;
     virtual BindlessIndex bindlessIndex(SamplerHandle sampler) = 0;
     virtual BindlessIndex bindlessIndex(BufferHandle buffer, uint32_t structStride,

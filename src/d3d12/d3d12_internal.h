@@ -26,11 +26,13 @@ constexpr uint32_t kNoIndex = UINT32_MAX;
 
 class DescriptorHeap {
 public:
+    // the last bindlessCount are kept apart, so single ones don't break up the rest
     HRESULT init(ID3D12Device* device, D3D12_DESCRIPTOR_HEAP_TYPE type, uint32_t capacity,
-                 bool shaderVisible);
+                 bool shaderVisible, uint32_t bindlessCount = 0);
 
     // kNoIndex when the heap is full
     uint32_t allocate(uint32_t count);
+    uint32_t allocateBindless();
     void release(uint32_t first, uint32_t count);
 
     ID3D12DescriptorHeap* heap() const { return heap_.Get(); }
@@ -43,12 +45,23 @@ private:
         uint32_t count = 0;
     };
 
+    static uint32_t take(std::vector<Range>& free, uint32_t count);
+
     ComPtr<ID3D12DescriptorHeap> heap_;
     D3D12_CPU_DESCRIPTOR_HANDLE cpuStart_ = {};
     D3D12_GPU_DESCRIPTOR_HANDLE gpuStart_ = {};
     uint32_t stride_ = 0;
+    uint32_t bindlessStart_ = 0;
     std::vector<Range> free_;
+    std::vector<Range> freeBindless_;
     std::mutex mutex_;
+};
+
+// a buffer needs a descriptor for each way it's read
+struct D3D12BindlessBuffer {
+    uint32_t structStride = 0;
+    bool writable = false;
+    uint32_t index = kNoIndex;
 };
 
 struct D3D12Buffer {
@@ -58,6 +71,7 @@ struct D3D12Buffer {
     void* mapped = nullptr;
     uint64_t size = 0;
     Memory memory = Memory::Device;
+    std::vector<D3D12BindlessBuffer> bindless;
 };
 
 struct D3D12Texture {
@@ -86,10 +100,13 @@ struct D3D12TextureView {
     uint32_t height = 0;
     uint32_t rtv = kNoIndex;
     uint32_t dsv = kNoIndex;  // the read-only one comes straight after
+    uint32_t bindlessRead = kNoIndex;
+    uint32_t bindlessWrite = kNoIndex;
 };
 
 struct D3D12Sampler {
     D3D12_SAMPLER_DESC desc = {};
+    uint32_t bindless = kNoIndex;
 };
 
 struct D3D12BindGroupLayout {
@@ -359,6 +376,7 @@ private:
     Result createRootSignature(const PipelineLayout& desc, bool compute, D3D12Pipeline* pipeline);
     Result addPipeline(D3D12Pipeline& pipeline, HRESULT created, const char* name,
                        PipelineHandle* out);
+    BindlessIndex addBindless(const BindGroupLayoutEntry& slot, const BindGroupEntry& entry);
     bool writeDescriptor(const BindGroupLayoutEntry& slot, const BindGroupEntry& entry,
                          D3D12_CPU_DESCRIPTOR_HANDLE target);
     bool writeTexture(const D3D12TextureView& view, bool writable,

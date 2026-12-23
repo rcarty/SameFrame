@@ -21,6 +21,8 @@ namespace {
 constexpr D3D_FEATURE_LEVEL kFeatureLevel = D3D_FEATURE_LEVEL_12_0;
 constexpr uint32_t kResourceDescriptors = 65536;
 constexpr uint32_t kSamplerDescriptors = 2048;
+constexpr uint32_t kBindlessResources = 32768;
+constexpr uint32_t kBindlessSamplers = 1024;
 constexpr uint32_t kTargetDescriptors = 4096;
 
 void adapterName(const DXGI_ADAPTER_DESC3& desc, char* out, int size) {
@@ -207,11 +209,11 @@ Result D3D12Device::createQueue() {
     if (result != Result::Ok) return result;
 
     ID3D12Device* base = device.Get();
-    HRESULT heaps =
-        resourceHeap.init(base, D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV, kResourceDescriptors, true);
+    HRESULT heaps = resourceHeap.init(base, D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV,
+                                      kResourceDescriptors, true, kBindlessResources);
     if (SUCCEEDED(heaps)) {
-        heaps =
-            samplerHeap.init(base, D3D12_DESCRIPTOR_HEAP_TYPE_SAMPLER, kSamplerDescriptors, true);
+        heaps = samplerHeap.init(base, D3D12_DESCRIPTOR_HEAP_TYPE_SAMPLER, kSamplerDescriptors,
+                                 true, kBindlessSamplers);
     }
     if (SUCCEEDED(heaps)) {
         heaps = rtvHeap.init(base, D3D12_DESCRIPTOR_HEAP_TYPE_RTV, kTargetDescriptors, false);
@@ -258,7 +260,10 @@ void D3D12Device::fillCaps(const DXGI_ADAPTER_DESC3& adapter) {
     readFeature(device.Get(), D3D12_FEATURE_D3D12_OPTIONS1, &waves);
     readFeature(device.Get(), D3D12_FEATURE_D3D12_OPTIONS11, &atomics);
     const bool wholeHeap = options.ResourceBindingTier >= D3D12_RESOURCE_BINDING_TIER_3;
-    caps_.maxStorageBuffersPerStage = wholeHeap ? kResourceDescriptors : D3D12_UAV_SLOT_COUNT;
+    caps_.maxStorageBuffersPerStage =
+        wholeHeap ? kResourceDescriptors - kBindlessResources : D3D12_UAV_SLOT_COUNT;
+    // shader model 6.6 is already required
+    if (wholeHeap) caps_.features = caps_.features | Feature::Bindless;
     if (waves.WaveOps) {
         caps_.features = caps_.features | Feature::WaveOps;
         caps_.minWaveSize = waves.WaveLaneCountMin;

@@ -41,6 +41,7 @@ struct ShaderProgram {
     std::vector<ShaderGroup> groups;
     uint32_t pushConstantBytes = 0;
     uint32_t pushConstantNativeSlot = 0;
+    bool bindless = false;
     uint32_t paramsBytes = 0;
     std::vector<ShaderParam> params;
     std::vector<std::string> files;

@@ -477,6 +477,10 @@ Result D3D12Device::createRootSignature(const PipelineLayout& desc, bool compute
         log(LogLevel::Error, "pipeline has too many bind groups or a bad push constant size");
         return Result::InvalidArgument;
     }
+    if (desc.bindless && !hasAny(caps_.features, Feature::Bindless)) {
+        log(LogLevel::Error, "a bindless pipeline needs Feature::Bindless");
+        return Result::Unsupported;
+    }
     std::vector<D3D12_ROOT_PARAMETER1> parameters;
     std::vector<D3D12_DESCRIPTOR_RANGE1> ranges[kMaxBindGroups][2];
     for (size_t i = 0; i < desc.groups.count; ++i) {
@@ -538,6 +542,10 @@ Result D3D12Device::createRootSignature(const PipelineLayout& desc, bool compute
     info.Desc_1_1.pParameters = parameters.data();
     info.Desc_1_1.Flags = compute ? D3D12_ROOT_SIGNATURE_FLAG_NONE
                                   : D3D12_ROOT_SIGNATURE_FLAG_ALLOW_INPUT_ASSEMBLER_INPUT_LAYOUT;
+    if (desc.bindless) {
+        info.Desc_1_1.Flags |= D3D12_ROOT_SIGNATURE_FLAG_CBV_SRV_UAV_HEAP_DIRECTLY_INDEXED |
+                               D3D12_ROOT_SIGNATURE_FLAG_SAMPLER_HEAP_DIRECTLY_INDEXED;
+    }
     ComPtr<ID3DBlob> blob;
     ComPtr<ID3DBlob> errors;
     const HRESULT serialised = D3D12SerializeVersionedRootSignature(&info, &blob, &errors);
@@ -703,6 +711,9 @@ void D3D12Device::destroy(BufferHandle handle) {
     const std::lock_guard<std::mutex> lock(garbageMutex_);
     D3D12Buffer item;
     if (!buffers.remove(handle, &item)) return;
+    for (const D3D12BindlessBuffer& bindless : item.bindless) {
+        frames_[frameSlot_].garbage.add(resourceHeap, bindless.index, 1);
+    }
     frames_[frameSlot_].garbage.add(item.resource);
     frames_[frameSlot_].garbage.add(item.allocation);
 }
@@ -721,11 +732,15 @@ void D3D12Device::destroy(TextureViewHandle handle) {
     if (!views.remove(handle, &item)) return;
     frames_[frameSlot_].garbage.add(rtvHeap, item.rtv, 1);
     frames_[frameSlot_].garbage.add(dsvHeap, item.dsv, 2);
+    frames_[frameSlot_].garbage.add(resourceHeap, item.bindlessRead, 1);
+    frames_[frameSlot_].garbage.add(resourceHeap, item.bindlessWrite, 1);
 }
 
 void D3D12Device::destroy(SamplerHandle handle) {
+    const std::lock_guard<std::mutex> lock(garbageMutex_);
     D3D12Sampler item;
-    samplers.remove(handle, &item);
+    if (!samplers.remove(handle, &item)) return;
+    frames_[frameSlot_].garbage.add(samplerHeap, item.bindless, 1);
 }
 
 void D3D12Device::destroy(BindGroupLayoutHandle handle) {
@@ -758,20 +773,77 @@ void D3D12Device::destroy(TimestampHeapHandle handle) {
     frames_[frameSlot_].garbage.add(item.allocation);
 }
 
-BindlessIndex D3D12Device::bindlessIndex(TextureViewHandle /*view*/, bool /*writable*/) {
-    log(LogLevel::Error, "bindless isn't written yet for D3D12");
+BindlessIndex D3D12Device::addBindless(const BindGroupLayoutEntry& slot,
+                                       const BindGroupEntry& entry) {
+    if (!hasAny(caps_.features, Feature::Bindless)) {
+        log(LogLevel::Error, "bindlessIndex() needs Feature::Bindless");
+        return {};
+    }
+    DescriptorHeap& heap = isSampler(slot.type) ? samplerHeap : resourceHeap;
+    const uint32_t index = heap.allocateBindless();
+    if (index == kNoIndex) {
+        log(LogLevel::Error, "no descriptors left for bindlessIndex()");
+        return {};
+    }
+    if (writeDescriptor(slot, entry, heap.cpu(index))) return {index};
+    log(LogLevel::Error, "bindlessIndex() got a view that shaders can't use");
+    heap.release(index, 1);
     return {};
 }
 
-BindlessIndex D3D12Device::bindlessIndex(SamplerHandle /*sampler*/) {
-    log(LogLevel::Error, "bindless isn't written yet for D3D12");
-    return {};
+BindlessIndex D3D12Device::bindlessIndex(TextureViewHandle handle, bool writable) {
+    D3D12TextureView* view = views.get(handle);
+    if (!view) {
+        log(LogLevel::Error, "bindlessIndex() got a view that doesn't exist");
+        return {};
+    }
+    uint32_t& known = writable ? view->bindlessWrite : view->bindlessRead;
+    if (known != kNoIndex) return {known};
+    BindGroupLayoutEntry slot;
+    slot.type = writable ? BindingType::StorageTextureReadWrite : BindingType::SampledTexture;
+    BindGroupEntry entry;
+    entry.texture = handle;
+    const BindlessIndex index = addBindless(slot, entry);
+    if (index) known = static_cast<uint32_t>(index.value);
+    return index;
 }
 
-BindlessIndex D3D12Device::bindlessIndex(BufferHandle /*buffer*/, uint32_t /*structStride*/,
-                                         bool /*writable*/) {
-    log(LogLevel::Error, "bindless isn't written yet for D3D12");
-    return {};
+BindlessIndex D3D12Device::bindlessIndex(SamplerHandle handle) {
+    D3D12Sampler* sampler = samplers.get(handle);
+    if (!sampler) {
+        log(LogLevel::Error, "bindlessIndex() got a sampler that doesn't exist");
+        return {};
+    }
+    if (sampler->bindless != kNoIndex) return {sampler->bindless};
+    BindGroupLayoutEntry slot;
+    slot.type = BindingType::Sampler;
+    BindGroupEntry entry;
+    entry.sampler = handle;
+    const BindlessIndex index = addBindless(slot, entry);
+    if (index) sampler->bindless = static_cast<uint32_t>(index.value);
+    return index;
+}
+
+BindlessIndex D3D12Device::bindlessIndex(BufferHandle handle, uint32_t structStride,
+                                         bool writable) {
+    D3D12Buffer* buffer = buffers.get(handle);
+    if (!buffer) {
+        log(LogLevel::Error, "bindlessIndex() got a buffer that doesn't exist");
+        return {};
+    }
+    for (const D3D12BindlessBuffer& known : buffer->bindless) {
+        if (known.structStride == structStride && known.writable == writable) return {known.index};
+    }
+    BindGroupLayoutEntry slot;
+    slot.type = writable ? BindingType::StorageBufferReadWrite : BindingType::StorageBufferRead;
+    slot.structStride = structStride;
+    BindGroupEntry entry;
+    entry.buffer = handle;
+    const BindlessIndex index = addBindless(slot, entry);
+    if (index) {
+        buffer->bindless.push_back({structStride, writable, static_cast<uint32_t>(index.value)});
+    }
+    return index;
 }
 
 }

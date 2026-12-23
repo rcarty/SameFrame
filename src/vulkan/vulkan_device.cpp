@@ -69,6 +69,28 @@ bool hasRequiredFeatures(VkPhysicalDevice physical) {
            have.core.features.samplerAnisotropy;
 }
 
+bool hasBindless(const FeatureChain& have, const VkPhysicalDeviceLimits& limits,
+                 const VkPhysicalDeviceVulkan12Properties& v12) {
+    const VkPhysicalDeviceVulkan12Features& f = have.v12;
+    const uint32_t most = *std::max_element(std::begin(kBindlessCounts), std::end(kBindlessCounts));
+    uint32_t total = 0;
+    for (const uint32_t count : kBindlessCounts) total += count;
+    return f.runtimeDescriptorArray && f.descriptorBindingPartiallyBound &&
+           f.descriptorBindingUpdateUnusedWhilePending &&
+           f.descriptorBindingSampledImageUpdateAfterBind &&
+           f.descriptorBindingStorageImageUpdateAfterBind &&
+           f.descriptorBindingStorageBufferUpdateAfterBind &&
+           f.shaderSampledImageArrayNonUniformIndexing &&
+           f.shaderStorageImageArrayNonUniformIndexing &&
+           f.shaderStorageBufferArrayNonUniformIndexing &&
+           limits.maxBoundDescriptorSets > kMaxBindGroups &&
+           v12.maxPerStageUpdateAfterBindResources >= total &&
+           v12.maxPerStageDescriptorUpdateAfterBindSamplers >= most &&
+           v12.maxPerStageDescriptorUpdateAfterBindSampledImages >= most &&
+           v12.maxPerStageDescriptorUpdateAfterBindStorageImages >= most &&
+           v12.maxPerStageDescriptorUpdateAfterBindStorageBuffers >= most;
+}
+
 // one queue family that does graphics and compute
 bool findQueueFamily(VkPhysicalDevice physical, uint32_t* family) {
     uint32_t count = 0;
@@ -154,6 +176,7 @@ Result VulkanDevice::init(const DeviceDesc& desc) {
     Result result = createInstance(desc);
     if (result == Result::Ok) result = pickAdapter(desc);
     if (result == Result::Ok) result = createLogicalDevice(desc);
+    if (result == Result::Ok) result = createBindlessSet();
     if (result != Result::Ok) return result;
 
     VkSemaphoreTypeCreateInfo typeInfo = {};
@@ -292,6 +315,17 @@ Result VulkanDevice::createLogicalDevice(const DeviceDesc& desc) {
     use.v12.hostQueryReset = VK_TRUE;
     use.v12.drawIndirectCount = have.v12.drawIndirectCount;
     use.v12.shaderBufferInt64Atomics = have.v12.shaderBufferInt64Atomics;
+    if (hasAny(caps_.features, Feature::Bindless)) {
+        use.v12.runtimeDescriptorArray = VK_TRUE;
+        use.v12.descriptorBindingPartiallyBound = VK_TRUE;
+        use.v12.descriptorBindingUpdateUnusedWhilePending = VK_TRUE;
+        use.v12.descriptorBindingSampledImageUpdateAfterBind = VK_TRUE;
+        use.v12.descriptorBindingStorageImageUpdateAfterBind = VK_TRUE;
+        use.v12.descriptorBindingStorageBufferUpdateAfterBind = VK_TRUE;
+        use.v12.shaderSampledImageArrayNonUniformIndexing = VK_TRUE;
+        use.v12.shaderStorageImageArrayNonUniformIndexing = VK_TRUE;
+        use.v12.shaderStorageBufferArrayNonUniformIndexing = VK_TRUE;
+    }
     use.v13.dynamicRendering = VK_TRUE;
     use.v13.synchronization2 = VK_TRUE;
 
@@ -337,7 +371,10 @@ void VulkanDevice::fillCaps() {
     v11.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_1_PROPERTIES;
     VkPhysicalDeviceVulkan13Properties v13 = {};
     v13.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_PROPERTIES;
-    v11.pNext = &v13;
+    VkPhysicalDeviceVulkan12Properties v12 = {};
+    v12.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_PROPERTIES;
+    v11.pNext = &v12;
+    v12.pNext = &v13;
     VkPhysicalDeviceProperties2 properties = {};
     properties.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2;
     properties.pNext = &v11;
@@ -370,6 +407,7 @@ void VulkanDevice::fillCaps() {
     }
     if (limits.timestampComputeAndGraphics) caps_.features = caps_.features | Feature::Timestamps;
     if (have.v12.drawIndirectCount) caps_.features = caps_.features | Feature::DrawIndirectCount;
+    if (hasBindless(have, limits, v12)) caps_.features = caps_.features | Feature::Bindless;
     if (have.core.features.shaderInt64 && have.v12.shaderBufferInt64Atomics) {
         caps_.features = caps_.features | Feature::Atomic64MinMax;
     }
@@ -407,6 +445,9 @@ void VulkanDevice::shutdown() {
         for (VkDescriptorPool pool : descriptorPools_) {
             vk.vkDestroyDescriptorPool(device, pool, nullptr);
         }
+        vk.vkDestroyDescriptorPool(device, bindlessPool_, nullptr);
+        vk.vkDestroyDescriptorSetLayout(device, bindlessLayout_, nullptr);
+        vk.vkDestroyDescriptorSetLayout(device, emptyLayout_, nullptr);
         if (timeline_) vk.vkDestroySemaphore(device, timeline_, nullptr);
         if (allocator_) vmaDestroyAllocator(allocator_);
         vk.vkDestroyDevice(device, nullptr);
@@ -437,6 +478,9 @@ void VulkanDevice::collect(Garbage& garbage) {
         for (const VulkanBindGroup& item : garbage.groups) {
             vk.vkFreeDescriptorSets(device, item.pool, 1, &item.set);
         }
+    }
+    for (const BindlessSlot& slot : garbage.bindless) {
+        bindlessArrays_[static_cast<size_t>(slot.kind)].free.push_back(slot.index);
     }
     garbage = {};
 }
