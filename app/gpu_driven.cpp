@@ -185,9 +185,8 @@ sf::Result GpuDriven::createTextures(sf::Device& device) {
         result = device.createTextureView(view, &texture.view);
         if (result != sf::Result::Ok) return result;
     }
-    sf::SamplerDesc samplerDesc;
-    samplerDesc.maxAnisotropy = maxAnisotropy_;
-    sf::Result result = device.createSampler(samplerDesc, &sampler_);
+    // no anisotropy, as NVIDIA filters it differently on Vulkan and D3D12
+    sf::Result result = device.createSampler({}, &sampler_);
     if (result != sf::Result::Ok) return result;
 
     GpuUpload upload(device);

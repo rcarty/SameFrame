@@ -19,8 +19,7 @@ public:
         uint64_t triangles = 0;
     };
 
-    explicit GpuDriven(uint32_t objectCount = 1000000, uint32_t maxAnisotropy = 8)
-        : objectCount_(objectCount), maxAnisotropy_(maxAnisotropy) {}
+    explicit GpuDriven(uint32_t objectCount = 1000000) : objectCount_(objectCount) {}
 
     sameframe::Span<const char* const> shaders() const override;
     void startCamera(sameframe::OrbitController& orbit, sameframe::Camera& camera) const override;
@@ -103,7 +102,6 @@ private:
     static void onRead(sameframe::Result result, const void* data, uint64_t size, void* user);
 
     uint32_t objectCount_ = 0;
-    uint32_t maxAnisotropy_ = 1;
     std::shared_ptr<const RingScene> scene_;
     sameframe::Device* device_ = nullptr;
     Stats stats_;

@@ -125,8 +125,7 @@ sf::Result drawFrame(sf::Device& device, Demo& demo, const Target& target, uint6
 }
 
 bool runFrames(sf::Device& device, sf::ShaderCompiler& compiler, bool occlusion, Run* out) {
-    // without anisotropy, as NVIDIA filters it differently on Vulkan and D3D12
-    GpuDriven demo(kObjects, 1);
+    GpuDriven demo(kObjects);
     std::vector<sf::ShaderProgram> programs;
     std::vector<std::vector<uint8_t>> params;
     for (const char* name : demo.shaders()) {
