@@ -210,6 +210,56 @@ bool readResource(slang::VariableLayoutReflection* field, BindGroupLayoutEntry* 
     return true;
 }
 
+uint32_t intArgument(slang::Attribute* attribute, uint32_t index) {
+    int value = 0;
+    attribute->getArgumentValueInt(index, &value);
+    return static_cast<uint32_t>(std::max(value, 0));
+}
+
+void readAttributes(slang::VariableReflection* variable, ShaderBinding* out) {
+    for (unsigned i = 0; i < variable->getUserAttributeCount(); ++i) {
+        slang::Attribute* attribute = variable->getUserAttributeByIndex(i);
+        const std::string name = attribute->getName();
+        if (name == "File") {
+            size_t size = 0;
+            const char* text = attribute->getArgumentValueString(0, &size);
+            if (text) out->file.assign(text, size);
+        }
+        if (name == "Count") out->count = intArgument(attribute, 0);
+        out->perPixel = out->perPixel || name == "PerPixel";
+        out->nearest = out->nearest || name == "Nearest";
+        out->clamp = out->clamp || name == "Clamp";
+    }
+}
+
+void readThreads(slang::FunctionReflection* function, ShaderEntryPoint* out) {
+    for (unsigned i = 0; i < function->getUserAttributeCount(); ++i) {
+        slang::Attribute* attribute = function->getUserAttributeByIndex(i);
+        if (std::strcmp(attribute->getName(), "Run") != 0) continue;
+        for (uint32_t k = 0; k < 3; ++k) out->threads[k] = std::max(intArgument(attribute, k), 1u);
+    }
+}
+
+// files stay next to the shader, so a test case can hold copies of them
+bool findFiles(const std::string& folder, ShaderProgram* out, std::string* messages) {
+    for (ShaderGroup& group : out->groups) {
+        for (ShaderBinding& binding : group.bindings) {
+            if (binding.file.empty()) continue;
+            const std::filesystem::path path =
+                std::filesystem::path(binding.file).lexically_normal();
+            if (path.has_root_path() || *path.begin() == "..") {
+                return fail(messages, binding.name.c_str(),
+                            "keep its file in the shader's folder, or a folder inside it");
+            }
+            binding.file = (std::filesystem::path(folder) / path).string();
+            if (std::find(out->files.begin(), out->files.end(), binding.file) == out->files.end()) {
+                out->files.push_back(binding.file);
+            }
+        }
+    }
+    return true;
+}
+
 bool readGroup(slang::VariableLayoutReflection* block, ShaderStage stages, ShaderProgram* out,
                std::string* messages) {
     ShaderGroup group;
@@ -239,6 +289,7 @@ bool readGroup(slang::VariableLayoutReflection* block, ShaderStage stages, Shade
             binding.bytes =
                 static_cast<uint32_t>(field->getTypeLayout()->getElementTypeLayout()->getSize());
         }
+        readAttributes(field->getVariable(), &binding);
         group.bindings.push_back(std::move(binding));
         if (std::strcmp(field->getName(), "params") == 0 &&
             entry.type == BindingType::UniformBufferDynamic && !readParams(field, out, messages)) {
@@ -274,6 +325,7 @@ bool readLayout(slang::ProgramLayout* layout, Backend backend, ShaderProgram* ou
             SlangUInt size[3] = {1, 1, 1};
             reflection->getComputeThreadGroupSize(3, size);
             for (int k = 0; k < 3; ++k) entry.workgroupSize[k] = static_cast<uint32_t>(size[k]);
+            readThreads(reflection->getFunction(), &entry);
         }
         stages = stages | entry.stage;
         out->entryPoints.push_back(std::move(entry));
@@ -427,6 +479,7 @@ bool ShaderCompiler::compile(Backend backend, const char* name, ShaderProgram* o
     for (SlangInt32 i = 0; i < module->getDependencyFileCount(); ++i) {
         program.files.emplace_back(module->getDependencyFilePath(i));
     }
+    if (!findFiles(folder, &program, messages)) return false;
     *out = std::move(program);
     return true;
 }

@@ -8,7 +8,7 @@ namespace sameframe {
 
 namespace {
 
-constexpr uint32_t kMagic = 0x33504653;  // "SFP3"
+constexpr uint32_t kMagic = 0x34504653;  // "SFP4"
 
 class Writer {
 public:
@@ -73,6 +73,7 @@ void visit(Archive& archive, Program& program) {
         visitAll(archive, entry.name);
         archive.value(entry.stage);
         archive.value(entry.workgroupSize);
+        archive.value(entry.threads);
         visitAll(archive, entry.code);
     }
     archive.count(program.groups);
@@ -84,6 +85,11 @@ void visit(Archive& archive, Program& program) {
         for (auto& binding : group.bindings) {
             visitAll(archive, binding.name);
             archive.value(binding.bytes);
+            visitAll(archive, binding.file);
+            archive.value(binding.count);
+            archive.value(binding.perPixel);
+            archive.value(binding.nearest);
+            archive.value(binding.clamp);
         }
     }
     archive.value(program.pushConstantBytes);

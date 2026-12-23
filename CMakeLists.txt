@@ -217,6 +217,8 @@ add_library(sameframe_demos STATIC
   app/ui.h
   app/user_shader.cpp
   app/user_shader.h
+  app/user_shader_files.cpp
+  app/user_shader_files.h
   src/gpu_sort/sort_plan.cpp
   src/gpu_sort/sort_plan.h)
 target_include_directories(sameframe_demos PUBLIC app src)

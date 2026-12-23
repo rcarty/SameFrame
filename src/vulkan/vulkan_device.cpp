@@ -335,6 +335,7 @@ Result VulkanDevice::createLogicalDevice(const DeviceDesc& desc) {
     use.core.features.multiDrawIndirect = VK_TRUE;
     use.core.features.drawIndirectFirstInstance = VK_TRUE;
     use.core.features.samplerAnisotropy = VK_TRUE;
+    use.core.features.fragmentStoresAndAtomics = have.core.features.fragmentStoresAndAtomics;
     use.core.features.shaderInt64 = have.core.features.shaderInt64;
     use.v11.shaderDrawParameters = VK_TRUE;
     use.v12.timelineSemaphore = VK_TRUE;

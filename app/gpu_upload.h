@@ -19,7 +19,8 @@ public:
     // tightly packed, one mip after another, for one layer of an array
     sameframe::Result texture(sameframe::TextureHandle target, const uint8_t* pixels,
                               uint32_t width, uint32_t height, uint32_t mipCount,
-                              uint32_t layer = 0, uint32_t texelBytes = 4);
+                              uint32_t layer = 0, uint32_t texelBytes = 4,
+                              sameframe::Access after = sameframe::Access::GraphicsRead);
     sameframe::Result finish();
 
 private:

@@ -26,6 +26,12 @@ struct ShaderParam {
 struct ShaderBinding {
     std::string name;
     uint32_t bytes = 0;  // of a constant buffer
+    // from the attributes in sameframe.slang
+    std::string file;
+    uint32_t count = 0;
+    bool perPixel = false;
+    bool nearest = false;
+    bool clamp = false;
 };
 
 struct ShaderGroup {
@@ -39,6 +45,7 @@ struct ShaderEntryPoint {
     std::string name;
     ShaderStage stage = ShaderStage::None;
     uint32_t workgroupSize[3] = {1, 1, 1};
+    uint32_t threads[3] = {0, 0, 0};  // from [Run], or 0 for one per pixel
     std::vector<uint8_t> code;
 };
 

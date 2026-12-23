@@ -77,7 +77,7 @@ void GpuUpload::barrier(sf::TextureHandle texture, uint32_t layer, sf::Access be
 
 sf::Result GpuUpload::texture(sf::TextureHandle target, const uint8_t* pixels, uint32_t width,
                               uint32_t height, uint32_t mipCount, uint32_t layer,
-                              uint32_t texelBytes) {
+                              uint32_t texelBytes, sf::Access after) {
     sf::Result result = start();
     if (result != sf::Result::Ok) return result;
     barrier(target, layer, sf::Access::None, sf::Access::CopyWrite);
@@ -112,6 +112,6 @@ sf::Result GpuUpload::texture(sf::TextureHandle target, const uint8_t* pixels, u
         width = std::max(width / 2, 1u);
         height = std::max(height / 2, 1u);
     }
-    barrier(target, layer, sf::Access::CopyWrite, sf::Access::GraphicsRead);
+    barrier(target, layer, sf::Access::CopyWrite, after);
     return sf::Result::Ok;
 }

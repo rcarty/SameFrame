@@ -39,12 +39,20 @@ Save a file in `shaders` while it runs and every pane picks it up. If it doesn't
 
 Drop a `.slang` file on the window, or start with `--shader file.slang`. It runs on every backend, its `params` become sliders, and it reloads when you save it. The panel says whether the pictures match, and which backends can't run it.
 
-It needs one of these, with every binding in a `ParameterBlock`. [example.slang](shaders/example.slang) is a good one to copy.
+It needs a fragment shader, compute shaders or both, with every binding in a `ParameterBlock`. [example.slang](shaders/example.slang) and [example_histogram.slang](shaders/example_histogram.slang) are good ones to copy.
 
 - **A fragment shader** that covers the whole picture. It can bring a vertex shader too, which draws 3 vertices.
-- **A compute shader** with an `RWTexture2D<float4> output` the size of the picture. It can write to `output` but not read it.
+- **Compute shaders** run first, in the order they're in the file. Each one covers the picture, or as many threads as `[Run(x, y, z)]` says. Without a fragment shader, they write the picture to an `RWTexture2D<float4> output`, which they can't read.
 
-`import sameframe` and a `ConstantBuffer<Frame> frame` give it the time, the resolution and the camera. Your own textures and buffers aren't supported yet.
+`import sameframe` gives you all of these:
+
+- `ConstantBuffer<Frame> frame` has the time, the resolution and the camera.
+- `[File("wood.jpg")] Texture2D<float4> wood` loads a PNG or JPEG, without mipmaps or any sRGB conversion. Leave out `[File]` to get a test picture.
+- `SamplerState` blends and repeats, unless it has `[Nearest]` or `[Clamp]`.
+- `[File("points.bin")] StructuredBuffer<Point> points` loads raw bytes. APIs pack `float3` differently, so stick to `float4`.
+- `[Count(256)] RWStructuredBuffer<uint> bins` is for passing things between shaders, and is all 0 at the start of each frame. `[PerPixel]` gives it one item for each pixel.
+
+Files have to be in the shader's folder, or one inside it. They reload when they're saved too, and test cases include them.
 
 GPUs can round differently without being wrong, so pictures match if no more than 1 pixel in 1,000 differs by more than 2 out of 255. If they don't match, **Save test case** makes a folder to attach to a bug report. It has the shader, each backend's picture and compiled code, the GPU and driver versions, and the command that runs it again.
 

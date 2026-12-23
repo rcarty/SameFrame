@@ -101,10 +101,47 @@ float4 fragmentMain(float4 position : SV_Position) : SV_Target
 }
 )";
 const std::string kTexture = R"(
-struct Block { Texture2D<float4> wood; };
+struct Block { Texture2D<uint4> wood; };
 ParameterBlock<Block> block;
 [shader("fragment")]
 float4 fragmentMain(float4 position : SV_Position) : SV_Target { return block.wood.Load(int3(0)); }
+)";
+// left to right, it shows a picture, a data file, and what two compute shaders worked out
+const std::string kFiles = R"(
+import sameframe;
+struct Block
+{
+    [File("files/picture.png")] Texture2D<float4> picture;
+    [Nearest] [Clamp] SamplerState pick;
+    [File("files/numbers.bin")] StructuredBuffer<float> numbers;
+    [PerPixel] RWStructuredBuffer<uint> ids;
+    [Count(3)] RWStructuredBuffer<Atomic<uint>> total;
+    ConstantBuffer<Frame> frame;
+};
+ParameterBlock<Block> block;
+[shader("compute")]
+[numthreads(8, 8, 1)]
+void first(uint3 id : SV_DispatchThreadID)
+{
+    uint2 size = uint2(block.frame.resolution);
+    if (all(id.xy < size)) block.ids[id.y * size.x + id.x] += id.x;
+}
+[shader("compute")]
+[Run(150, 1, 1)]
+[numthreads(4, 1, 1)]
+void second(uint3 id : SV_DispatchThreadID)
+{
+    if (id.x < 150) block.total[2].add(block.ids[id.x]);
+}
+[shader("fragment")]
+float4 fragmentMain(float4 position : SV_Position) : SV_Target
+{
+    float3 at = float3(position.xy / block.frame.resolution, 0);
+    if (at.x < 0.25) return block.picture.SampleLevel(block.pick, float2(-3, 0.75), 0);
+    if (at.x < 0.5) return float4(block.numbers[1]);
+    // 0 + 1 + ... + 149
+    return float4(block.total[2].load() == 11175 ? 1.0 : 0.0);
+}
 )";
 
 void testVerdicts() {
@@ -195,6 +232,53 @@ void testDifferent(Checker& checker, const fs::path& folder) {
     check(texture.backends[0].error.find("wood") != std::string::npos, "says which binding");
 }
 
+const uint8_t* pixelAt(const sf::Image& image, uint32_t x) {
+    return &image.rgba[(size_t{kHeight / 2} * kWidth + x) * 4];
+}
+
+void testFiles(Checker& checker, const fs::path& folder) {
+    fs::create_directories(folder / "files");
+    // red on top of blue
+    sf::Image picture;
+    picture.width = 1;
+    picture.height = 2;
+    picture.rgba = {255, 0, 0, 255, 0, 0, 255, 255};
+    std::string error;
+    check(sf::savePng((folder / "files/picture.png").string().c_str(), picture, &error), error);
+    const float numbers[] = {0.0f, 0.6f};
+    write(folder / "files/numbers.bin",
+          std::string(reinterpret_cast<const char*>(numbers), sizeof(numbers)));
+
+    const ShaderCheck files = checker.run("files.slang", kFiles);
+    check(files.matches(), "files and buffers match everywhere");
+    if (!files.matches()) return;
+    for (const BackendCheck& backend : files.backends) {
+        const uint8_t* blue = pixelAt(backend.image, 10);
+        check(blue[0] == 0 && blue[2] == 255, "a picture and its sampler");
+        check(pixelAt(backend.image, 60)[0] == 153, "a data file");
+        check(pixelAt(backend.image, 120)[0] == 255, "compute shaders in order");
+        check(backend.steady, "buffers start again each frame");
+        check(backend.program.files.size() == 4, "files are watched");
+    }
+    const fs::path saved = folder / "files case";
+    check(saveTestCase(saved.string(), files, nullptr), "saves its files");
+    check(checker.run(saved / "files.slang").matches(), "the saved files work");
+
+    const auto errorWith = [&](const std::string& from, const std::string& to) {
+        std::string source = kFiles;
+        source.replace(source.find(from), from.size(), to);
+        return checker.run("wrong.slang", source).backends[0].error;
+    };
+    check(errorWith("files/picture.png", "missing.png").find("missing.png") != std::string::npos,
+          "a missing picture");
+    check(errorWith("files/picture.png", "../picture.png").find("folder") != std::string::npos,
+          "a picture outside the folder");
+    check(errorWith("[Count(3)]", "").find("[Count(100)]") != std::string::npos,
+          "a buffer without a size");
+    check(errorWith("[File(\"files/numbers.bin\")]", "").find("[File(") != std::string::npos,
+          "a data buffer without a file");
+}
+
 }
 
 int main(int argc, char** argv) {
@@ -222,6 +306,7 @@ int main(int argc, char** argv) {
         Checker checker(devices, argv[1], folder);
         testMatching(checker);
         testDifferent(checker, folder);
+        testFiles(checker, folder);
         fs::remove_all(folder, error);
     }
     for (Target& target : targets) {
