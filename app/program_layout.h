@@ -25,3 +25,12 @@ private:
 sameframe::ShaderCode shaderCode(const sameframe::ShaderProgram& program,
                                  sameframe::ShaderStage stage);
 sameframe::ShaderCode shaderCode(const sameframe::ShaderProgram& program, const char* name);
+
+sameframe::Result createKernel(sameframe::Device& device, const sameframe::ShaderProgram& program,
+                               const ProgramLayout& layout, const char* name,
+                               sameframe::PipelineHandle* out);
+// for a shader with one block, with the entries in the same order
+sameframe::Result createGroup(sameframe::Device& device, const sameframe::ShaderProgram& program,
+                              const ProgramLayout& layout,
+                              sameframe::Span<sameframe::BindGroupEntry> entries,
+                              sameframe::BindGroupHandle* out);

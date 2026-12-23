@@ -57,32 +57,6 @@ View makeView(const sf::Camera& camera, uint32_t width, uint32_t height) {
     return view;
 }
 
-// entries go in the same order as the shader's block
-sf::Result createGroup(sf::Device& device, const sf::ShaderProgram& program,
-                       const ProgramLayout& layout, sf::Span<sf::BindGroupEntry> entries,
-                       sf::BindGroupHandle* out) {
-    if (program.groups.size() != 1 || program.groups[0].entries.size() != entries.count) {
-        return sf::Result::InvalidArgument;
-    }
-    for (size_t i = 0; i < entries.count; ++i) entries[i].slot = program.groups[0].entries[i].slot;
-    sf::BindGroupDesc desc;
-    desc.name = program.groups[0].name.c_str();
-    desc.layout = layout.group(0);
-    desc.entries = {entries.data, entries.count};
-    return device.createBindGroup(desc, out);
-}
-
-sf::Result createKernel(sf::Device& device, const sf::ShaderProgram& program,
-                        const ProgramLayout& layout, const char* name, sf::PipelineHandle* out) {
-    sf::ComputePipelineDesc desc;
-    desc.name = name;
-    desc.shader = shaderCode(program, name);
-    desc.layout = layout.pipelineLayout();
-    desc.workgroupSize[0] = kGroupSize;
-    if (desc.shader.code.count == 0) return sf::Result::InvalidArgument;
-    return device.createComputePipeline(desc, out);
-}
-
 uint32_t copyParams(sf::CommandList& cmd, const std::vector<uint8_t>& values, bool* ok) {
     const sf::TransientAlloc params = cmd.allocTransient(values.size());
     *ok = params.cpu != nullptr;

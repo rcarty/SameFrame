@@ -7,6 +7,7 @@
 #include "gpu_driven.h"
 #include "headless.h"
 #include "mpm.h"
+#include "ocean.h"
 #include "triangle.h"
 #include "user_shader.h"
 
@@ -14,7 +15,8 @@ namespace sf = sameframe;
 
 namespace {
 
-constexpr const char* kNames[] = {"cube", "gltf", "gpu_driven", "mpm", "shader", "triangle"};
+constexpr const char* kNames[] = {"cube",  "gltf",   "gpu_driven", "mpm",
+                                  "ocean", "shader", "triangle"};
 
 }
 
@@ -41,6 +43,7 @@ std::unique_ptr<Demo> makeDemo(const DemoOptions& options) {
     if (options.name == "cube") return std::make_unique<Cube>();
     if (options.name == "gpu_driven") return std::make_unique<GpuDriven>();
     if (options.name == "mpm") return std::make_unique<Mpm>();
+    if (options.name == "ocean") return std::make_unique<Ocean>();
     if (options.name == "shader") return std::make_unique<UserShader>(options.shader);
     if (options.name == "triangle") return std::make_unique<Triangle>();
     if (options.name == "gltf") return std::make_unique<GltfDemo>(options.scene);

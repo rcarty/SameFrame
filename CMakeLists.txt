@@ -196,6 +196,10 @@ add_library(sameframe_demos STATIC
   app/mpm.h
   app/mpm_scene.cpp
   app/mpm_scene.h
+  app/ocean.cpp
+  app/ocean.h
+  app/ocean_waves.cpp
+  app/ocean_waves.h
   app/offscreen.cpp
   app/offscreen.h
   app/program_layout.cpp
@@ -375,6 +379,12 @@ foreach(material jelly sand snow liquid)
   add_test(NAME mpm_${material} COMMAND mpm_test "${CMAKE_SOURCE_DIR}/shaders" ${material})
   set_tests_properties(mpm_${material} PROPERTIES SKIP_RETURN_CODE 77)
 endforeach()
+
+add_executable(ocean_test tests/ocean_test.cpp tests/gpu_sort/sort_harness.cpp)
+target_link_libraries(ocean_test PRIVATE sameframe_demos)
+sameframe_options(ocean_test)
+add_test(NAME ocean COMMAND ocean_test "${CMAKE_SOURCE_DIR}/shaders")
+set_tests_properties(ocean PROPERTIES SKIP_RETURN_CODE 77)
 
 add_executable(gpu_sort_bench tests/gpu_sort/sort_bench.cpp tests/gpu_sort/sort_cases.cpp
   tests/gpu_sort/sort_harness.cpp)

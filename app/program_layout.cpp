@@ -1,6 +1,7 @@
 #include "program_layout.h"
 
 #include <algorithm>
+#include <iterator>
 
 namespace sf = sameframe;
 
@@ -66,4 +67,30 @@ sf::ShaderCode shaderCode(const sf::ShaderProgram& program, sf::ShaderStage stag
 
 sf::ShaderCode shaderCode(const sf::ShaderProgram& program, const char* name) {
     return codeOf(program.find(name));
+}
+
+sf::Result createKernel(sf::Device& device, const sf::ShaderProgram& program,
+                        const ProgramLayout& layout, const char* name, sf::PipelineHandle* out) {
+    const sf::ShaderEntryPoint* entry = program.find(name);
+    if (!entry) return sf::Result::InvalidArgument;
+    sf::ComputePipelineDesc desc;
+    desc.name = name;
+    desc.shader = shaderCode(program, name);
+    desc.layout = layout.pipelineLayout();
+    std::copy(std::begin(entry->workgroupSize), std::end(entry->workgroupSize), desc.workgroupSize);
+    return device.createComputePipeline(desc, out);
+}
+
+sf::Result createGroup(sf::Device& device, const sf::ShaderProgram& program,
+                       const ProgramLayout& layout, sf::Span<sf::BindGroupEntry> entries,
+                       sf::BindGroupHandle* out) {
+    if (program.groups.size() != 1 || program.groups[0].entries.size() != entries.count) {
+        return sf::Result::InvalidArgument;
+    }
+    for (size_t i = 0; i < entries.count; ++i) entries[i].slot = program.groups[0].entries[i].slot;
+    sf::BindGroupDesc desc;
+    desc.name = program.groups[0].name.c_str();
+    desc.layout = layout.group(0);
+    desc.entries = {entries.data, entries.count};
+    return device.createBindGroup(desc, out);
 }

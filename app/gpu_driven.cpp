@@ -74,18 +74,6 @@ void fillCamera(const sf::Camera& camera, uint32_t width, uint32_t height, Frame
     out->projection[3] = y * static_cast<float>(height) * 0.5f;
 }
 
-sf::Result createKernel(sf::Device& device, const sf::ShaderProgram& program,
-                        const ProgramLayout& layout, const char* name, sf::PipelineHandle* out) {
-    const sf::ShaderEntryPoint* entry = program.find(name);
-    if (!entry) return sf::Result::InvalidArgument;
-    sf::ComputePipelineDesc desc;
-    desc.name = name;
-    desc.shader = shaderCode(program, name);
-    desc.layout = layout.pipelineLayout();
-    std::copy(std::begin(entry->workgroupSize), std::end(entry->workgroupSize), desc.workgroupSize);
-    return device.createComputePipeline(desc, out);
-}
-
 bool hasEntries(const sf::ShaderProgram& program, size_t count) {
     return program.groups.size() == 1 && program.groups[0].entries.size() == count;
 }
