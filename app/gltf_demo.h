@@ -8,6 +8,7 @@
 #include "demo.h"
 #include "environment.h"
 #include "gltf_scene.h"
+#include "pipeline_batch.h"
 #include "program_layout.h"
 #include "ray_scene.h"
 #include "sameframe/rhi.h"
@@ -75,9 +76,11 @@ private:
     sameframe::Result uploadMaterials(sameframe::Device& device);
     sameframe::Result initRays(sameframe::Device& device);
     sameframe::Result createMain(sameframe::Device& device, const sameframe::ShaderProgram& program,
-                                 sameframe::Format format, Programs* out) const;
+                                 sameframe::Format format, Programs* out,
+                                 PipelineBatch* batch) const;
     sameframe::Result createShadow(sameframe::Device& device,
-                                   const sameframe::ShaderProgram& program, Pipelines* out) const;
+                                   const sameframe::ShaderProgram& program, Pipelines* out,
+                                   PipelineBatch* batch) const;
     sameframe::Result createMaterialGroups(sameframe::Device& device, bool forShadow,
                                            Pipelines* out) const;
     static void destroy(sameframe::Device& device, Programs& programs);

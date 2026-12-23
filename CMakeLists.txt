@@ -202,6 +202,8 @@ add_library(sameframe_demos STATIC
   app/ocean_waves.h
   app/offscreen.cpp
   app/offscreen.h
+  app/pipeline_batch.cpp
+  app/pipeline_batch.h
   app/program_layout.cpp
   app/program_layout.h
   app/ray_scene.cpp

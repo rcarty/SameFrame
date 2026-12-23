@@ -333,8 +333,10 @@ sf::Result GltfDemo::uploadMaterials(sf::Device& device) {
 sf::Result GltfDemo::setShaders(sf::Device& device, sf::Span<const sf::ShaderProgram> programs,
                                 sf::Format format) {
     Programs next;
-    sf::Result result = createMain(device, programs[0], format, &next);
-    if (result == sf::Result::Ok) result = createShadow(device, programs[1], &next.shadow);
+    PipelineBatch batch;
+    sf::Result result = createMain(device, programs[0], format, &next, &batch);
+    if (result == sf::Result::Ok) result = createShadow(device, programs[1], &next.shadow, &batch);
+    if (result == sf::Result::Ok) result = batch.create(device);
     if (result == sf::Result::Ok) result = environment_.blur(device, programs[2]);
     destroy(device, result == sf::Result::Ok ? programs_ : next);
     if (result == sf::Result::Ok) programs_ = std::move(next);
@@ -355,7 +357,7 @@ void GltfDemo::destroy(sf::Device& device, Programs& programs) {
 }
 
 sf::Result GltfDemo::createShadow(sf::Device& device, const sf::ShaderProgram& program,
-                                  Pipelines* out) const {
+                                  Pipelines* out, PipelineBatch* batch) const {
     if (program.groups.size() != 2 || program.groups[0].entries.size() != 1 ||
         program.groups[1].entries.size() != 3 || program.pushConstantBytes != sizeof(Draw::rows)) {
         return sf::Result::InvalidArgument;
@@ -392,23 +394,24 @@ sf::Result GltfDemo::createShadow(sf::Device& device, const sf::ShaderProgram& p
     desc.depthFormat = sf::Format::Depth32Float;
     desc.depthWrite = true;
     desc.depthCompare = sf::CompareOp::Greater;
+    std::array<bool, kVariants> added = {};
     for (size_t i = 0; i < opaqueCount_; ++i) {
         const size_t variant = draws_[i].shadowVariant;
-        if (out->variants[variant]) continue;
+        if (added[variant]) continue;
+        added[variant] = true;
         desc.fragment = {};
         if ((variant & kMasked) != 0) {
             desc.fragment = shaderCode(program, sf::ShaderStage::Fragment);
         }
         desc.cull = (variant & kDoubleSided) != 0 ? sf::CullMode::None : sf::CullMode::Back;
         desc.frontCounterClockwise = (variant & kMirrored) == 0;
-        result = device.createRenderPipeline(desc, &out->variants[variant]);
-        if (result != sf::Result::Ok) return result;
+        batch->add(desc, &out->variants[variant]);
     }
     return sf::Result::Ok;
 }
 
 sf::Result GltfDemo::createMain(sf::Device& device, const sf::ShaderProgram& program,
-                                sf::Format format, Programs* programs) const {
+                                sf::Format format, Programs* programs, PipelineBatch* batch) const {
     // WebGPU has no group for rays
     if (program.groups.size() < 2 || program.groups[0].entries.size() != 7 ||
         program.groups[1].entries.size() != 11 || program.paramsBytes == 0 ||
@@ -476,9 +479,10 @@ sf::Result GltfDemo::createMain(sf::Device& device, const sf::ShaderProgram& pro
     desc.colorTargets = targets;
     desc.depthFormat = sf::Format::Depth32Float;
     desc.depthCompare = sf::CompareOp::Greater;
+    std::array<bool, kVariants> added = {};
     for (const Draw& draw : draws_) {
-        sf::PipelineHandle& pipeline = out->variants[draw.variant];
-        if (pipeline) continue;
+        if (added[draw.variant]) continue;
+        added[draw.variant] = true;
         const bool blended = (draw.variant & kBlended) != 0;
         targets[0].blend = blended ? sf::BlendMode::Alpha : sf::BlendMode::Opaque;
         desc.depthWrite = !blended;
@@ -486,13 +490,12 @@ sf::Result GltfDemo::createMain(sf::Device& device, const sf::ShaderProgram& pro
         desc.frontCounterClockwise = (draw.variant & kMirrored) == 0;
         desc.name = "gltf";
         desc.fragment = shaderCode(program, "fragmentMain");
-        result = device.createRenderPipeline(desc, &pipeline);
-        if (result == sf::Result::Ok && hasRays_) {
+        batch->add(desc, &out->variants[draw.variant]);
+        if (hasRays_) {
             desc.name = "gltf with rays";
             desc.fragment = shaderCode(program, "fragmentRays");
-            result = device.createRenderPipeline(desc, &out->rayVariants[draw.variant]);
+            batch->add(desc, &out->rayVariants[draw.variant]);
         }
-        if (result != sf::Result::Ok) return result;
     }
 
     const sf::BindGroupLayoutHandle skyGroups[] = {out->layout.group(0)};
@@ -506,7 +509,8 @@ sf::Result GltfDemo::createMain(sf::Device& device, const sf::ShaderProgram& pro
     desc.cull = sf::CullMode::None;
     desc.depthWrite = false;
     desc.depthCompare = sf::CompareOp::GreaterEqual;
-    return device.createRenderPipeline(desc, &programs->sky);
+    batch->add(desc, &programs->sky);
+    return sf::Result::Ok;
 }
 
 sf::Result GltfDemo::createMaterialGroups(sf::Device& device, bool forShadow,
