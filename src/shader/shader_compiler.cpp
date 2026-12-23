@@ -168,16 +168,19 @@ bool readTexture(slang::TypeReflection* type, BindGroupLayoutEntry* out) {
     return scalar == Scalar::Float32 || scalar == Scalar::UInt32;
 }
 
-// Slang calls every one read_write in WGSL, which only a few formats allow, so these are write-only
+// Slang calls an RWTexture2D read_write in WGSL, which only a few formats allow, so these are
+// write-only
 bool readStorageTexture(slang::VariableLayoutReflection* field, BindGroupLayoutEntry* out) {
     slang::TypeReflection* type = field->getType();
     slang::TypeReflection* element = type->getResourceResultType();
     const SlangImageFormat format = field->getImageFormat();
+    if (!readTexture(type, out) || out->sampleType != SampleType::Float) return false;
+    if (out->textureKind == TextureKind::TexCube || element->getColumnCount() != 4) return false;
     out->type = BindingType::StorageTextureWrite;
-    out->storageFormat = Format::RGBA32Float;
-    return type->getResourceShape() == SLANG_TEXTURE_2D &&
-           element->getScalarType() == Scalar::Float32 && element->getColumnCount() == 4 &&
-           (format == SLANG_IMAGE_FORMAT_unknown || format == SLANG_IMAGE_FORMAT_rgba32f);
+    out->storageFormat =
+        format == SLANG_IMAGE_FORMAT_rgba16f ? Format::RGBA16Float : Format::RGBA32Float;
+    return format == SLANG_IMAGE_FORMAT_unknown || format == SLANG_IMAGE_FORMAT_rgba32f ||
+           format == SLANG_IMAGE_FORMAT_rgba16f;
 }
 
 bool readResource(slang::VariableLayoutReflection* field, BindGroupLayoutEntry* out) {

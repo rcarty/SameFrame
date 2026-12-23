@@ -80,7 +80,10 @@ std::string UserShader::checkBinding(const sf::BindGroupLayoutEntry& entry,
             return "The frame buffer has to be the Frame from sameframe.slang.";
         case sf::BindingType::StorageTextureWrite:
             out->kind = Kind::Output;
-            if (binding.name == "output") return {};
+            if (binding.name == "output" && entry.textureKind == sf::TextureKind::Tex2D &&
+                entry.storageFormat == sf::Format::RGBA32Float) {
+                return {};
+            }
             return name + "can't be written to. Only an RWTexture2D<float4> output can.";
         case sf::BindingType::SampledTexture:
             out->kind = Kind::Picture;
