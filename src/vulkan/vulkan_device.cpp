@@ -387,6 +387,8 @@ void VulkanDevice::fillCaps() {
     caps_.backend = Backend::Vulkan;
     std::snprintf(caps_.adapterName, sizeof(caps_.adapterName), "%s",
                   properties.properties.deviceName);
+    std::snprintf(caps_.driver, sizeof(caps_.driver), "%.100s %.150s", v12.driverName,
+                  v12.driverInfo);
     caps_.maxBufferSize = v13.maxBufferSize;
     caps_.maxStorageBindingSize = limits.maxStorageBufferRange;
     caps_.maxStorageBuffersPerStage = limits.maxPerStageDescriptorStorageBuffers;

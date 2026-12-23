@@ -164,6 +164,14 @@ Result D3D12Device::pickAdapter(const DeviceDesc& desc) {
         device = candidate;
         if (desc.nativeValidation) listenForMessages();
         fillCaps(info);
+        LARGE_INTEGER version = {};
+        if (SUCCEEDED(adapter->CheckInterfaceSupport(__uuidof(IDXGIDevice), &version))) {
+            const auto bits = static_cast<uint64_t>(version.QuadPart);
+            std::snprintf(
+                caps_.driver, sizeof(caps_.driver), "%u.%u.%u.%u",
+                static_cast<unsigned>(bits >> 48), static_cast<unsigned>(bits >> 32 & 0xffff),
+                static_cast<unsigned>(bits >> 16 & 0xffff), static_cast<unsigned>(bits & 0xffff));
+        }
         const uint32_t missing =
             static_cast<uint32_t>(desc.required) & ~static_cast<uint32_t>(caps_.features);
         if (missing != 0) {

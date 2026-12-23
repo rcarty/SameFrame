@@ -211,6 +211,7 @@ void WebgpuDevice::fillCaps(const WGPUAdapterInfo& info) {
     caps_.backend = Backend::WebGPU;
     std::snprintf(caps_.adapterName, sizeof(caps_.adapterName), "%s%s", adapterName(info).c_str(),
                   backendLabel(info.backendType));
+    std::snprintf(caps_.driver, sizeof(caps_.driver), "%s", toString(info.description).c_str());
     caps_.maxBufferSize = limits.maxBufferSize;
     caps_.maxStorageBindingSize = limits.maxStorageBufferBindingSize;
     caps_.maxStorageBuffersPerStage = limits.maxStorageBuffersPerShaderStage;

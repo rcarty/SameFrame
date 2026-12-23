@@ -117,6 +117,7 @@ struct Caps {
     Backend backend = Backend::Vulkan;
     Feature features = Feature::None;
     char adapterName[256] = {};
+    char driver[256] = {};  // its version, in the driver's own words
     uint64_t maxBufferSize = 0;
     uint64_t maxStorageBindingSize = 0;
     uint32_t maxStorageBuffersPerStage = 0;
