@@ -55,6 +55,9 @@ public:
     // leaves the target in Access::ColorTarget
     virtual void record(sameframe::CommandList& cmd, const DemoFrame& frame,
                         const DemoTarget& target) = 0;
+
+    // one line for the panel, or empty
+    virtual std::string status() const { return {}; }
 };
 
 sameframe::Span<const char* const> demoNames();

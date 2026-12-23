@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
+#include <cstdio>
 #include <cstring>
 #include <iterator>
 #include <utility>
@@ -587,6 +588,14 @@ void GpuDriven::onRead(sf::Result result, const void* data, uint64_t size, void*
         stats.triangles += uint64_t{counts[i]} * (readback->demo->scene_->meshes[i].indexCount / 3);
     }
     readback->demo->stats_ = stats;
+}
+
+std::string GpuDriven::status() const {
+    if (stats_.objects == 0) return {};
+    char text[96];
+    std::snprintf(text, sizeof(text), "drew %u objects, %.2f million triangles", stats_.objects,
+                  static_cast<double>(stats_.triangles) / 1e6);
+    return text;
 }
 
 void GpuDriven::readStats() {

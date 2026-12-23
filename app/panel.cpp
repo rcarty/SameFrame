@@ -169,6 +169,12 @@ void drawPanel(App& app, const Panes& panes) {
     drawTimes(panes);
     if (panes.size() > 1) ImGui::TextDisabled("rough, as the panes slow each other down");
     if (ImGui::Button("Time one at a time")) app.wantsTiming = true;
+    for (const auto& pane : panes) {
+        const std::string status = pane->demo() ? pane->demo()->status() : std::string();
+        if (!status.empty()) {
+            ImGui::Text("%s: %s", backendName(pane->backend()), status.c_str());
+        }
+    }
     drawLiveGraph(panes);
     if (panes.size() > 1) drawDifferenceOptions(app);
     app.params.drawUi();

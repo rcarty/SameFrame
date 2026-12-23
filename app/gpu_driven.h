@@ -2,6 +2,7 @@
 
 #include <cstdint>
 #include <memory>
+#include <string>
 #include <vector>
 
 #include "demo.h"
@@ -32,6 +33,7 @@ public:
     void record(sameframe::CommandList& cmd, const DemoFrame& frame,
                 const DemoTarget& target) override;
 
+    std::string status() const override;
     Stats stats() const { return stats_; }
 
 private:
