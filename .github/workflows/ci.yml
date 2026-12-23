@@ -23,6 +23,10 @@ env:
   CMAKE_CXX_COMPILER_LAUNCHER: ccache
   CCACHE_DIR: ${{ github.workspace }}/build/ccache
   CCACHE_MAXSIZE: 300M
+  APT_PACKAGES: >-
+    --no-install-recommends ccache mesa-vulkan-drivers vulkan-validationlayers
+    libx11-dev libxcursor-dev libxext-dev libxfixes-dev libxi-dev libxkbcommon-dev libxrandr-dev libxss-dev
+    libxtst-dev libegl1
 
 jobs:
   check:
@@ -44,13 +48,34 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
-      - name: Install Linux packages
+      - name: Find Linux packages
+        id: packages
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update -q
-          sudo apt-get install -yq --no-install-recommends ccache mesa-vulkan-drivers vulkan-validationlayers \
-            libx11-dev libxcursor-dev libxext-dev libxfixes-dev libxi-dev libxkbcommon-dev libxrandr-dev libxss-dev \
-            libxtst-dev libegl1
+          echo "key=apt-$(sudo apt-get install -yq --print-uris $APT_PACKAGES | sha256sum | cut -c1-16)" >> "$GITHUB_OUTPUT"
+
+      # Ubuntu's server is very slow on some days
+      - name: Restore Linux packages
+        id: debs
+        if: runner.os == 'Linux'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: build/apt/*.deb
+          key: ${{ steps.packages.outputs.key }}
+
+      - name: Install Linux packages
+        if: runner.os == 'Linux'
+        run: |
+          mkdir -p build/apt/partial
+          sudo apt-get install -yq -o Dir::Cache::archives="$PWD/build/apt" $APT_PACKAGES
+
+      - name: Save Linux packages
+        if: runner.os == 'Linux' && steps.debs.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: build/apt/*.deb
+          key: ${{ steps.packages.outputs.key }}
 
       - name: Set up Windows tools
         if: runner.os == 'Windows'
