@@ -135,6 +135,27 @@ struct GlslOptions {
 bool translateShader(const ShaderCode& shader, ShaderStage stage, const GlslOptions& options,
                      std::vector<OpenglSlot>* slots, std::string* glsl, std::string* error);
 
+// one for each set of targets, as changing them can leave NVIDIA with the last ones' depth
+class OpenglFramebuffers {
+public:
+    struct Targets {
+        GLuint colors[kMaxColorTargets] = {};
+        GLuint depth = 0;
+    };
+
+    GLuint get(const Targets& targets);
+    // call it before the textures go, as OpenGL reuses their names
+    void forget(const std::vector<GLuint>& textures);
+
+private:
+    struct Item {
+        Targets targets;
+        GLuint framebuffer = 0;
+    };
+
+    std::vector<Item> items_;
+};
+
 // what the recorded commands have set so far
 struct OpenglState {
     const OpenglPipeline* pipeline = nullptr;
@@ -142,6 +163,7 @@ struct OpenglState {
     uint32_t dynamicOffsets[kMaxBindGroups][kMaxDynamicOffsets] = {};
     bool groupChanged[kMaxBindGroups] = {};
     GLuint noSampler = 0;
+    OpenglFramebuffers* framebuffers = nullptr;
     GLuint drawFramebuffer = 0;
     GLuint copyFramebuffer = 0;
     GLuint indexCopy = 0;
@@ -418,7 +440,8 @@ private:
     bool stopping_ = false;
 
     std::unique_ptr<OpenglContext> context_;
-    GLuint framebuffers_[2] = {};  // for drawing and copying
+    OpenglFramebuffers framebuffers_;
+    GLuint copyFramebuffer_ = 0;
     GLuint noSampler_ = 0;
     GLuint indexCopy_ = 0;
 

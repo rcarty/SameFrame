@@ -106,8 +106,8 @@ Result OpenglDevice::present(SurfaceHandle handle) {
         glDrawBuffer(GL_BACK);
         glDisable(GL_SCISSOR_TEST);
         glDisable(GL_FRAMEBUFFER_SRGB);
-        glNamedFramebufferTexture(framebuffers_[1], GL_COLOR_ATTACHMENT0, view->texture, 0);
-        glBlitNamedFramebuffer(framebuffers_[1], 0, 0, 0, width, height, 0, height, width, 0,
+        glNamedFramebufferTexture(copyFramebuffer_, GL_COLOR_ATTACHMENT0, view->texture, 0);
+        glBlitNamedFramebuffer(copyFramebuffer_, 0, 0, 0, width, height, 0, height, width, 0,
                                GL_COLOR_BUFFER_BIT, GL_NEAREST);
         glEnable(GL_FRAMEBUFFER_SRGB);
         glEnable(GL_SCISSOR_TEST);

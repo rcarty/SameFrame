@@ -1,5 +1,6 @@
 #include "sameframe/rhi.h"
 
+#include <algorithm>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -294,7 +295,8 @@ sf::TextureBarrier transition(const Target& target, sf::Access before, sf::Acces
     return barrier;
 }
 
-sf::PipelineHandle makeDrawPipeline(Test& test, sf::BindGroupLayoutHandle layout) {
+sf::PipelineHandle makeDrawPipeline(Test& test, sf::BindGroupLayoutHandle layout, uint32_t samples,
+                                    bool hasColor) {
     const sf::Backend backend = test.device->caps().backend;
     std::vector<uint8_t> vertex;
     std::vector<uint8_t> fragment;
@@ -316,16 +318,18 @@ sf::PipelineHandle makeDrawPipeline(Test& test, sf::BindGroupLayoutHandle layout
     desc.name = "draw";
     desc.vertex.code = {vertex.data(), vertex.size()};
     desc.vertex.entryPoint = "vertexMain";
-    desc.fragment.code = {fragment.data(), fragment.size()};
-    desc.fragment.entryPoint = "fragmentMain";
+    if (hasColor) {
+        desc.fragment.code = {fragment.data(), fragment.size()};
+        desc.fragment.entryPoint = "fragmentMain";
+        desc.colorTargets = targets;
+    }
     desc.layout.groups = groups;
     desc.vertexBuffers = buffers;
     desc.vertexAttributes = attributes;
-    desc.colorTargets = targets;
     desc.depthFormat = sf::Format::Depth32Float;
     desc.depthWrite = true;
     desc.depthCompare = sf::CompareOp::Greater;
-    desc.sampleCount = 4;
+    desc.sampleCount = samples;
     sf::PipelineHandle pipeline;
     check(test, test.device->createRenderPipeline(desc, &pipeline) == sf::Result::Ok,
           "draw pipeline");
@@ -339,6 +343,52 @@ bool pixelIs(const std::vector<uint8_t>& pixels, uint32_t x, uint32_t y, uint32_
     if (found == expected) return true;
     std::fprintf(stderr, "pixel %u,%u is %08x, expected %08x\n", x, y, found, expected);
     return false;
+}
+
+struct DrawGroup {
+    sf::SamplerHandle sampler;
+    sf::BindGroupLayoutHandle layout;
+    sf::BindGroupHandle group;
+};
+
+DrawGroup makeDrawGroup(Test& test, const Target& image) {
+    sf::Device& device = *test.device;
+    DrawGroup out;
+    sf::SamplerDesc samplerDesc;
+    samplerDesc.minFilter = sf::Filter::Nearest;
+    samplerDesc.magFilter = sf::Filter::Nearest;
+    samplerDesc.mipFilter = sf::Filter::Nearest;
+    check(test, device.createSampler(samplerDesc, &out.sampler) == sf::Result::Ok, "sampler");
+    sf::BindGroupLayoutEntry layoutEntries[2];
+    layoutEntries[0].type = sf::BindingType::SampledTexture;
+    layoutEntries[0].stages = sf::ShaderStage::Fragment;
+    layoutEntries[1].slot = 1;
+    layoutEntries[1].type = sf::BindingType::Sampler;
+    layoutEntries[1].stages = sf::ShaderStage::Fragment;
+    sf::BindGroupLayoutDesc layoutDesc;
+    layoutDesc.entries = layoutEntries;
+    check(test, device.createBindGroupLayout(layoutDesc, &out.layout) == sf::Result::Ok,
+          "draw layout");
+    sf::BindGroupEntry entries[2];
+    entries[0].texture = image.view;
+    entries[1].slot = 1;
+    entries[1].sampler = out.sampler;
+    sf::BindGroupDesc groupDesc;
+    groupDesc.layout = out.layout;
+    groupDesc.entries = entries;
+    check(test, device.createBindGroup(groupDesc, &out.group) == sf::Result::Ok, "draw group");
+    return out;
+}
+
+void destroy(sf::Device& device, const DrawGroup& draw) {
+    device.destroy(draw.group);
+    device.destroy(draw.layout);
+    device.destroy(draw.sampler);
+}
+
+void destroy(sf::Device& device, const Target& target) {
+    device.destroy(target.view);
+    device.destroy(target.texture);
 }
 
 // a near textured quad on the left, drawn before a far one that covers everything
@@ -357,32 +407,8 @@ void testDraw(Test& test, bool gpuCount) {
     const sf::BufferHandle readback =
         makeBuffer(test, "pixels", bytes, sf::BufferUsage::CopyDst, sf::Memory::Readback);
 
-    sf::SamplerDesc samplerDesc;
-    samplerDesc.minFilter = sf::Filter::Nearest;
-    samplerDesc.magFilter = sf::Filter::Nearest;
-    samplerDesc.mipFilter = sf::Filter::Nearest;
-    sf::SamplerHandle sampler;
-    check(test, device.createSampler(samplerDesc, &sampler) == sf::Result::Ok, "sampler");
-    sf::BindGroupLayoutEntry layoutEntries[2];
-    layoutEntries[0].type = sf::BindingType::SampledTexture;
-    layoutEntries[0].stages = sf::ShaderStage::Fragment;
-    layoutEntries[1].slot = 1;
-    layoutEntries[1].type = sf::BindingType::Sampler;
-    layoutEntries[1].stages = sf::ShaderStage::Fragment;
-    sf::BindGroupLayoutDesc layoutDesc;
-    layoutDesc.entries = layoutEntries;
-    sf::BindGroupLayoutHandle layout;
-    check(test, device.createBindGroupLayout(layoutDesc, &layout) == sf::Result::Ok, "draw layout");
-    sf::BindGroupEntry entries[2];
-    entries[0].texture = image.view;
-    entries[1].slot = 1;
-    entries[1].sampler = sampler;
-    sf::BindGroupDesc groupDesc;
-    groupDesc.layout = layout;
-    groupDesc.entries = entries;
-    sf::BindGroupHandle group;
-    check(test, device.createBindGroup(groupDesc, &group) == sf::Result::Ok, "draw group");
-    const sf::PipelineHandle pipeline = makeDrawPipeline(test, layout);
+    const DrawGroup draw = makeDrawGroup(test, image);
+    const sf::PipelineHandle pipeline = makeDrawPipeline(test, draw.layout, 4, true);
 
     check(test, device.beginFrame() == sf::Result::Ok, "beginFrame");
     sf::CommandList* cmd = device.beginCommands("draw");
@@ -441,7 +467,7 @@ void testDraw(Test& test, bool gpuCount) {
     cmd->beginRenderPass(pass);
     cmd->pushDebugGroup("quads");
     cmd->setPipeline(pipeline);
-    cmd->setBindGroup(0, group);
+    cmd->setBindGroup(0, draw.group);
     cmd->setVertexBuffer(0, vertexData.buffer, vertexData.offset);
     cmd->setIndexBuffer(indexData.buffer, indexData.offset, sf::IndexType::Uint16);
     // leaves the bottom quarter clear
@@ -478,13 +504,111 @@ void testDraw(Test& test, bool gpuCount) {
     check(test, pixelIs(pixels, 50, 60, 0), "scissor");
 
     device.destroy(pipeline);
-    device.destroy(group);
-    device.destroy(layout);
-    device.destroy(sampler);
+    destroy(device, draw);
     device.destroy(readback);
-    for (const Target& target : {image, color, depth, resolved}) {
-        device.destroy(target.view);
-        device.destroy(target.texture);
+    for (const Target& target : {image, color, depth, resolved}) destroy(device, target);
+}
+
+// OpenGL on NVIDIA used to test some passes against another pass's depth
+void testDepthPasses(Test& test) {
+    sf::Device& device = *test.device;
+    using Usage = sf::TextureUsage;
+    using sf::Access;
+    constexpr uint32_t kFrames = 8;
+    constexpr uint32_t kMapSize = 512;
+    constexpr uint32_t kRowBytes = kMapSize * 4;
+    const Target white = makeTarget(test, "white", sf::Format::RGBA8Unorm, 1, 1,
+                                    Usage::Sampled | Usage::RenderTarget);
+    const Target color =
+        makeTarget(test, "color", sf::Format::RGBA8Unorm, 300, 1, Usage::RenderTarget);
+    const Target depth =
+        makeTarget(test, "depth", sf::Format::Depth32Float, 300, 1, Usage::RenderTarget);
+    const Target holes = makeTarget(test, "holes", sf::Format::RGBA8Unorm, kMapSize, 1,
+                                    Usage::RenderTarget | Usage::CopySrc);
+    Target maps[3];
+    for (Target& map : maps) {
+        map = makeTarget(test, "map", sf::Format::Depth32Float, kMapSize, 1, Usage::RenderTarget);
+    }
+    const uint64_t bytes = uint64_t{kRowBytes} * kMapSize;
+    const sf::BufferHandle readback =
+        makeBuffer(test, "holes", bytes, sf::BufferUsage::CopyDst, sf::Memory::Readback);
+    const DrawGroup draw = makeDrawGroup(test, white);
+    const sf::PipelineHandle pipeline = makeDrawPipeline(test, draw.layout, 1, true);
+    const sf::PipelineHandle depthOnly = makeDrawPipeline(test, draw.layout, 1, false);
+
+    for (uint32_t frame = 0; frame < kFrames; ++frame) {
+        check(test, device.beginFrame() == sf::Result::Ok, "beginFrame");
+        sf::CommandList* cmd = device.beginCommands("depth passes");
+        // draws one big triangle, or only clears if there's no pipeline
+        const auto pass = [&](const Target* image, const Target* map, sf::PipelineHandle with,
+                              float z, sf::LoadOp load) {
+            sf::TextureBarrier barriers[2];
+            size_t count = 0;
+            if (image) barriers[count++] = transition(*image, Access::None, Access::ColorTarget);
+            const Access before = load == sf::LoadOp::Load ? Access::DepthWrite : Access::None;
+            if (map) barriers[count++] = transition(*map, before, Access::DepthWrite);
+            cmd->barrier({}, {barriers, count});
+            sf::ColorAttachment colors[1];
+            sf::RenderPassDesc desc;
+            if (image) {
+                colors[0].view = image->view;
+                std::fill_n(colors[0].clear, 4, image == &white ? 1.0f : 0.0f);
+                desc.colors = colors;
+            }
+            if (map) {
+                desc.depth.view = map->view;
+                desc.depth.load = load;
+                desc.depth.store = sf::StoreOp::Store;
+            }
+            cmd->beginRenderPass(desc);
+            if (with) {
+                const Vertex vertices[] = {{{-1, 1, z}, {}}, {{-1, -3, z}, {}}, {{3, 1, z}, {}}};
+                const sf::TransientAlloc data = cmd->allocTransient(sizeof(vertices));
+                std::memcpy(data.cpu, vertices, sizeof(vertices));
+                cmd->setPipeline(with);
+                cmd->setBindGroup(0, draw.group);
+                cmd->setVertexBuffer(0, data.buffer, data.offset);
+                sf::DrawArgs args;
+                args.vertexCount = 3;
+                cmd->draw(args);
+            }
+            cmd->endRenderPass();
+        };
+        for (const Target& map : maps) pass(nullptr, &map, depthOnly, 0.5f, sf::LoadOp::Clear);
+        pass(&white, nullptr, {}, 0.0f, sf::LoadOp::Clear);
+        const sf::TextureBarrier toDraw[] = {
+            transition(white, Access::ColorTarget, Access::GraphicsRead)};
+        cmd->barrier({}, toDraw);
+        // it's further away, so it only shows where the first map is missing something
+        pass(&holes, &maps[0], pipeline, 0.1f, sf::LoadOp::Load);
+        const sf::TextureBarrier toRead[] = {
+            transition(holes, Access::ColorTarget, Access::CopyRead)};
+        cmd->barrier({}, toRead);
+        sf::BufferTextureCopy download;
+        download.buffer = readback;
+        download.bytesPerRow = kRowBytes;
+        download.texture = holes.texture;
+        download.size = {kMapSize, kMapSize, 1};
+        cmd->copyTextureToBuffer(download);
+        pass(&color, &depth, pipeline, 0.9f, sf::LoadOp::Clear);
+        sf::CommandList* const lists[] = {cmd};
+        check(test, device.submit(lists) == sf::Result::Ok, "submit");
+        std::vector<uint32_t> pixels;
+        device.readBuffer(readback, 0, bytes, onRead<uint32_t>, &pixels);
+        device.endFrame();
+        device.waitIdle();
+        const bool whole =
+            pixels.size() == size_t{kMapSize} * kMapSize &&
+            std::all_of(pixels.begin(), pixels.end(), [](uint32_t pixel) { return pixel == 0; });
+        check(test, whole, "each pass uses its own depth");
+    }
+
+    device.destroy(pipeline);
+    device.destroy(depthOnly);
+    destroy(device, draw);
+    device.destroy(readback);
+    for (const Target& target : {white, color, depth, holes, maps[0], maps[1], maps[2]}) {
+        destroy(device, target);
     }
 }
 
@@ -502,6 +626,8 @@ int main(int argc, char** argv) {
     if (test.created == sf::Result::Unsupported) return kSkipped;
     if (!test.device) return 1;
     std::printf("%s on %s\n", backendName(desc.backend), test.device->caps().adapterName);
+    // first, as the bug it looks for only shows on a new device
+    testDepthPasses(test);
     testCompute(test);
     testDraw(test, false);
     if (sf::hasAny(test.device->caps().features, sf::Feature::DrawIndirectCount)) {

@@ -71,7 +71,6 @@ void setRenderState(const OpenglPipeline& pipeline) {
 
 struct PassStart {
     struct Color {
-        GLuint texture = 0;
         bool clears = false;
         bool integer = false;
         float clear[4] = {};
@@ -80,7 +79,7 @@ struct PassStart {
     Label label{""};
     Color colors[kMaxColorTargets];
     uint32_t colorCount = 0;
-    GLuint depth = 0;
+    OpenglFramebuffers::Targets targets;
     bool clearsDepth = false;
     float depthClear = 0.0f;
     uint32_t width = 0;
@@ -89,14 +88,8 @@ struct PassStart {
 
 void startPass(const PassStart& pass, GLuint framebuffer) {
     glPushDebugGroup(GL_DEBUG_SOURCE_APPLICATION, 0, -1, pass.label.text);
-    GLenum targets[kMaxColorTargets] = {};
-    for (uint32_t i = 0; i < kMaxColorTargets; ++i) {
-        // 0 takes away what the last pass had
-        glNamedFramebufferTexture(framebuffer, GL_COLOR_ATTACHMENT0 + i, pass.colors[i].texture, 0);
-        targets[i] = i < pass.colorCount ? GL_COLOR_ATTACHMENT0 + i : GL_NONE;
-    }
-    glNamedFramebufferTexture(framebuffer, GL_DEPTH_ATTACHMENT, pass.depth, 0);
-    glNamedFramebufferDrawBuffers(framebuffer, kMaxColorTargets, targets);
+    // without this too, NVIDIA can still test against old depth
+    glBindFramebuffer(GL_DRAW_FRAMEBUFFER, 0);
     glBindFramebuffer(GL_DRAW_FRAMEBUFFER, framebuffer);
     const auto width = static_cast<GLsizei>(pass.width);
     const auto height = static_cast<GLsizei>(pass.height);
@@ -121,6 +114,46 @@ void startPass(const PassStart& pass, GLuint framebuffer) {
     glClearNamedFramebufferfv(framebuffer, GL_DEPTH, 0, &pass.depthClear);
 }
 
+}
+
+GLuint OpenglFramebuffers::get(const Targets& targets) {
+    for (const Item& item : items_) {
+        if (std::equal(std::begin(targets.colors), std::end(targets.colors),
+                       std::begin(item.targets.colors)) &&
+            targets.depth == item.targets.depth) {
+            return item.framebuffer;
+        }
+    }
+    Item item;
+    item.targets = targets;
+    glCreateFramebuffers(1, &item.framebuffer);
+    GLenum buffers[kMaxColorTargets] = {};
+    for (uint32_t i = 0; i < kMaxColorTargets; ++i) {
+        if (targets.colors[i] == 0) continue;
+        buffers[i] = GL_COLOR_ATTACHMENT0 + i;
+        glNamedFramebufferTexture(item.framebuffer, buffers[i], targets.colors[i], 0);
+    }
+    glNamedFramebufferTexture(item.framebuffer, GL_DEPTH_ATTACHMENT, targets.depth, 0);
+    glNamedFramebufferDrawBuffers(item.framebuffer, kMaxColorTargets, buffers);
+    items_.push_back(item);
+    return item.framebuffer;
+}
+
+void OpenglFramebuffers::forget(const std::vector<GLuint>& textures) {
+    const auto isGone = [&](GLuint texture) {
+        return texture != 0 &&
+               std::find(textures.begin(), textures.end(), texture) != textures.end();
+    };
+    const auto gone = std::remove_if(items_.begin(), items_.end(), [&](const Item& item) {
+        const Targets& targets = item.targets;
+        if (!isGone(targets.depth) &&
+            std::none_of(std::begin(targets.colors), std::end(targets.colors), isGone)) {
+            return false;
+        }
+        glDeleteFramebuffers(1, &item.framebuffer);
+        return true;
+    });
+    items_.erase(gone, items_.end());
 }
 
 void OpenglState::bindGroups() {
@@ -382,7 +415,7 @@ void OpenglCommandList::beginRenderPass(const RenderPassDesc& desc) {
             return;
         }
         size = view;
-        pass.colors[i].texture = view->texture;
+        pass.targets.colors[i] = view->texture;
         pass.colors[i].clears = item.load == LoadOp::Clear;
         pass.colors[i].integer = isInteger(view->format);
         std::copy(std::begin(item.clear), std::end(item.clear), pass.colors[i].clear);
@@ -398,7 +431,7 @@ void OpenglCommandList::beginRenderPass(const RenderPassDesc& desc) {
     }
     if (depth) {
         size = depth;
-        pass.depth = depth->texture;
+        pass.targets.depth = depth->texture;
         pass.clearsDepth = desc.depth.load == LoadOp::Clear && !desc.depth.readOnly;
         pass.depthClear = desc.depth.clear;
         if (desc.depth.store == StoreOp::DontCare && !desc.depth.readOnly) {
@@ -413,7 +446,10 @@ void OpenglCommandList::beginRenderPass(const RenderPassDesc& desc) {
     pass.height = passEnd_.height = size->height;
     if (!beginTimestamps(desc.timestamps)) return;
     clearBindings();
-    commands_.add([=](OpenglState& state) { startPass(pass, state.drawFramebuffer); });
+    commands_.add([=](OpenglState& state) {
+        state.drawFramebuffer = state.framebuffers->get(pass.targets);
+        startPass(pass, state.drawFramebuffer);
+    });
     state_ = State::RenderPass;
 }
 

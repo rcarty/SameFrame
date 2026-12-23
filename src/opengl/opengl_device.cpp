@@ -146,7 +146,7 @@ Result OpenglDevice::start(const DeviceDesc& desc) {
         glDebugMessageCallback(onMessage, this);
     }
     setFixedState();
-    glCreateFramebuffers(2, framebuffers_);
+    glCreateFramebuffers(1, &copyFramebuffer_);
     glCreateBuffers(1, &indexCopy_);
     glCreateSamplers(1, &noSampler_);
     glSamplerParameteri(noSampler_, GL_TEXTURE_MIN_FILTER, GL_NEAREST_MIPMAP_NEAREST);
@@ -235,7 +235,7 @@ void OpenglDevice::stop() {
     for (Garbage& garbage : garbage_) collect(garbage);
     for (const PendingSubmit& submit : submits_) glDeleteSync(submit.fence);
     submits_.clear();
-    glDeleteFramebuffers(2, framebuffers_);
+    glDeleteFramebuffers(1, &copyFramebuffer_);
     glDeleteBuffers(1, &indexCopy_);
     glDeleteSamplers(1, &noSampler_);
     context_ = nullptr;
@@ -244,6 +244,7 @@ void OpenglDevice::stop() {
 void OpenglDevice::collect(Garbage& garbage) {
     const auto count = [](const auto& items) { return static_cast<GLsizei>(items.size()); };
     glDeleteBuffers(count(garbage.buffers), garbage.buffers.data());
+    framebuffers_.forget(garbage.textures);
     glDeleteTextures(count(garbage.textures), garbage.textures.data());
     glDeleteSamplers(count(garbage.samplers), garbage.samplers.data());
     glDeleteQueries(count(garbage.queries), garbage.queries.data());
@@ -307,8 +308,8 @@ Result OpenglDevice::submit(Span<CommandList* const> lists, SubmitId* out) {
     submit.id = lastSubmit_ + 1;
     onThread([&] {
         OpenglState state;
-        state.drawFramebuffer = framebuffers_[0];
-        state.copyFramebuffer = framebuffers_[1];
+        state.framebuffers = &framebuffers_;
+        state.copyFramebuffer = copyFramebuffer_;
         state.noSampler = noSampler_;
         state.indexCopy = indexCopy_;
         for (CommandList* item : lists) static_cast<OpenglCommandList*>(item)->run(state);
