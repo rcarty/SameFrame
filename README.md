@@ -18,7 +18,7 @@ build/debug/sameframe
 
 GitHub runs the same checks on Windows and Linux after each push to `main`, on software GPUs. Set `SAMEFRAME_ADAPTER` to part of a GPU's name to pick which one the tests use.
 
-`build/debug/strict_test tests/strict` runs 44 small checks with known answers on every backend and shows them side by side. They cover maths, atomics, packing, NaN, struct layout, barriers, filtering, blending and depth. Add `--only "sin and cos"` for one check, or `--broken` to put a mistake in every shader and see that each one is caught.
+`build/debug/strict_test tests/strict` runs 46 small checks with known answers on every backend and shows them side by side. They cover maths, atomics, packing, NaN, struct layout, barriers, filtering, blending and depth. Add `--only "sin and cos"` for one check, or `--broken` to put a mistake in every shader and see that each one is caught.
 
 Every backend draws the same picture with the same camera, and each one shows a slice of it. Drag the lines between them to compare, or double-click one to even them out. The buttons underneath switch to whole pictures in a grid, or a single backend. Drag the picture to orbit, drag with the right mouse button to pan, and scroll to zoom. Press H to hide the panels.
 

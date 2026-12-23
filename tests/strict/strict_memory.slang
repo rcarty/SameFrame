@@ -104,6 +104,54 @@ void prefixSum(uint3 id : SV_DispatchThreadID, uint local : SV_GroupIndex)
     block.output[id.x] = PICK(shared[local] - block.input[id.x], shared[local]);
 }
 
+// each value is read before the loop, and has to stay as it was then
+[shader("compute")]
+[numthreads(64, 1, 1)]
+void readBeforeLoop(uint3 id : SV_DispatchThreadID, uint local : SV_GroupIndex)
+{
+    uint at = id.x * 4;
+    block.output[at] = block.input[id.x];
+    uint fromBuffer = block.output[at];
+    shared[local] = id.x + 5;
+    uint fromGroup = shared[local];
+    uint values[4] = {id.x, id.x + 1, id.x + 2, id.x + 3};
+    values[id.x & 3] = 7;
+    uint copy[4] = values;
+    uint sum = 0;
+    for (uint i = 0; i < 4; ++i)
+    {
+        block.output[at] = PICK(fromBuffer, block.output[at]) + i;
+        sum += fromGroup;
+        shared[local] = i;
+        values = copy;
+        values[i] = 1;
+    }
+    block.output[at + 1] = sum;
+    block.output[at + 2] = values[0];
+    block.output[at + 3] = values[3];
+}
+
+// leaves the optimiser with more than one version of a variable that's never set
+[shader("compute")]
+[numthreads(64, 1, 1)]
+void continueInSwitch(uint3 id : SV_DispatchThreadID)
+{
+    uint found = 0;
+    for (uint i = 0; i < 4; ++i)
+    {
+        switch (block.input[id.x] >> (i * 8) & 3)
+        {
+        case 1:
+            if (found == 0) continue;
+            break;
+        default:
+            found = PICK(found * 3 + i, i);
+            break;
+        }
+    }
+    block.output[id.x] = found;
+}
+
 [shader("compute")]
 [numthreads(64, 1, 1)]
 void addLink(uint3 id : SV_DispatchThreadID)

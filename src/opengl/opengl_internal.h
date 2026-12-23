@@ -131,6 +131,9 @@ struct GlslOptions {
     bool hasShadowLod = false;
 };
 
+// changes SPIR-V that SPIRV-Cross would get wrong, without changing what it does
+std::vector<uint32_t> avoidTranslatorBugs(const std::vector<uint32_t>& code);
+
 // adds the slots it uses, and shares numbers with those already there
 bool translateShader(const ShaderCode& shader, ShaderStage stage, const GlslOptions& options,
                      std::vector<OpenglSlot>* slots, std::string* glsl, std::string* error);

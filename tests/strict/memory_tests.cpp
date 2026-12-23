@@ -93,6 +93,30 @@ void prefixSum(Gpu& gpu, Check& check) {
     }
 }
 
+void readBeforeLoop(Gpu& gpu, Check& check) {
+    const Words input = testIntegers(kCount);
+    const Words out = gpu.run(kFile, "readBeforeLoop", input, kCount * 4, kGroups);
+    for (uint32_t i = 0; i < kCount; ++i) {
+        const uint32_t* got = &out[size_t{i} * 4];
+        check.exact("from a buffer", i, got[0], input[i] + 3);
+        check.exact("from the group", i, got[1], (i + 5) * 4);
+        check.exact("array copy", i, got[2], i % 4 == 0 ? 7 : i);
+        check.exact("array end", i, got[3], 1);
+    }
+}
+
+void continueInSwitch(Gpu& gpu, Check& check) {
+    const Words input = testIntegers(kCount);
+    const Words out = gpu.run(kFile, "continueInSwitch", input, kCount, kGroups);
+    for (size_t thread = 0; thread < kCount; ++thread) {
+        uint32_t found = 0;
+        for (uint32_t i = 0; i < 4; ++i) {
+            if ((input[thread] >> (i * 8) & 3) != 1) found = found * 3 + i;
+        }
+        check.exact("found", thread, out[thread], found);
+    }
+}
+
 // each dispatch needs the last one's answer
 void dispatchChain(Gpu& gpu, Check& check) {
     constexpr uint32_t kLinks = 6;
@@ -193,6 +217,8 @@ constexpr StrictTest kTests[] = {
     {"memory order", memoryOrder},
     {"sort in a group", groupSort},
     {"prefix sum", prefixSum},
+    {"read before a loop", readBeforeLoop},
+    {"continue in switch", continueInSwitch},
     {"dispatch barriers", dispatchChain},
     {"indirect dispatch", indirectDispatch},
     {"wave operations", waves},

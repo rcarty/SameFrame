@@ -131,6 +131,7 @@ if(SAMEFRAME_OPENGL)
     src/opengl/opengl_internal.h
     src/opengl/opengl_resources.cpp
     src/opengl/opengl_shader.cpp
+    src/opengl/opengl_spirv.cpp
     src/opengl/opengl_surface.cpp)
   target_compile_definitions(sameframe_rhi PRIVATE SAMEFRAME_OPENGL)
   target_link_libraries(sameframe_rhi PRIVATE glad spirv-cross-c)

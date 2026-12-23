@@ -211,7 +211,7 @@ bool translateShader(const ShaderCode& shader, ShaderStage stage, const GlslOpti
     std::vector<SpvId> code(shader.code.count / sizeof(SpvId));
     std::memcpy(code.data(), shader.code.data, shader.code.count);
     Translator translator(stage, slots);
-    if (translator.run(code, options, glsl)) return true;
+    if (translator.run(avoidTranslatorBugs(code), options, glsl)) return true;
     *error = translator.error();
     return false;
 }
