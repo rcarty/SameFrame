@@ -107,10 +107,13 @@ void testRun(const std::vector<sf::Device*>& devices, const char* shaderDir) {
         check(times.rounds.size() == 3, "every round");
         for (const std::vector<TimedFrame>& round : times.rounds) {
             check(round.size() == kFrames, "every frame");
+            // a frame this small can be too quick for the GPU's clock
+            double gpu = 0.0;
             for (const TimedFrame& frame : round) {
                 check(frame.cpu > 0.0, "CPU time");
-                check(!timed || totalTime(frame.passes) > 0.0, "GPU time");
+                gpu += totalTime(frame.passes);
             }
+            check(!timed || gpu > 0.0, "GPU time");
         }
     }
     const std::string name =
