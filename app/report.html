@@ -92,6 +92,7 @@ const gpus = [...new Set(report.apis.map(api => gpuName(api.gpu)))];
 
 const isBad = result => result.status === "failed" || result.status === "broken";
 const failures = api => report.strict.filter(test => test.results[api] && isBad(test.results[api])).length;
+const skips = api => report.strict.filter(test => test.results[api] && test.results[api].status === "skipped").length;
 const differs = result => result.picture === "different" || result.picture === "failed";
 const unlike = demo => apis.filter(api => demo.pictures[api] && differs(demo.pictures[api]));
 
@@ -99,13 +100,18 @@ function addSummary() {
   const total = report.strict.length;
   const lines = [];
   const failing = apis.filter(failures);
+  const skipping = apis.filter(skips).map(api => `${api} skipped ${skips(api)} of ${total}`);
   if (total && !failing.length) {
-    lines.push([true, `${list(apis)} passed ${apis.length > 1 ? "all" : "every one of the"} ${total} strict tests`]);
+    lines.push([true, skipping.length ? `No strict tests failed. ${list(skipping)}`
+      : `${list(apis)} passed ${apis.length > 1 ? "all" : "every one of the"} ${total} strict tests`]);
   }
-  for (const api of failing) lines.push([false, `${api} failed ${failures(api)} of ${total} strict tests`]);
+  for (const api of failing) {
+    const skipped = skips(api) ? ` and skipped ${skips(api)}` : "";
+    lines.push([false, `${api} failed ${failures(api)} of ${total} strict tests${skipped}`]);
+  }
   const odd = report.demos.filter(demo => unlike(demo).length);
   if (report.demos.length && apis.length > 1 && !odd.length) {
-    lines.push([true, `Their pictures match in ${report.demos.length > 1 ? `all ${report.demos.length} demos` : "the demo"}`]);
+    lines.push([true, `The pictures match in ${report.demos.length > 1 ? `all ${report.demos.length} demos` : "the demo"}`]);
   }
   for (const demo of odd) {
     const failed = apis.filter(api => demo.pictures[api].picture === "failed");
