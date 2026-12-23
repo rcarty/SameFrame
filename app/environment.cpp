@@ -218,7 +218,7 @@ sf::Result Environment::init(sf::Device& device, const std::string& path) {
 
     GpuUpload upload(device);
     result = upload.texture(picture_, reinterpret_cast<const uint8_t*>(source_->pixels.data()),
-                            source_->width, source_->height, source_->mipCount, 8);
+                            source_->width, source_->height, source_->mipCount, 0, 8);
     return result == sf::Result::Ok ? upload.finish() : result;
 }
 

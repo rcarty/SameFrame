@@ -173,6 +173,10 @@ add_library(sameframe_demos STATIC
   app/gltf_demo.h
   app/gltf_scene.cpp
   app/gltf_scene.h
+  app/gpu_driven.cpp
+  app/gpu_driven.h
+  app/gpu_driven_scene.cpp
+  app/gpu_driven_scene.h
   app/gpu_sort.cpp
   app/gpu_sort.h
   app/gpu_timer.cpp
@@ -252,6 +256,12 @@ add_executable(gltf_test tests/gltf_test.cpp)
 target_link_libraries(gltf_test PRIVATE sameframe_demos)
 sameframe_options(gltf_test)
 add_test(NAME gltf COMMAND gltf_test "${CMAKE_SOURCE_DIR}/shaders" "${CMAKE_SOURCE_DIR}/assets/materials.glb")
+
+add_executable(gpu_driven_test tests/gpu_driven_test.cpp)
+target_link_libraries(gpu_driven_test PRIVATE sameframe_demos)
+sameframe_options(gpu_driven_test)
+add_test(NAME gpu_driven COMMAND gpu_driven_test "${CMAKE_SOURCE_DIR}/shaders")
+set_tests_properties(gpu_driven PROPERTIES SKIP_RETURN_CODE 77)
 
 add_executable(rhi_test tests/rhi_test.cpp)
 target_link_libraries(rhi_test PRIVATE sameframe_demos)

@@ -64,19 +64,23 @@ sf::Result GpuUpload::buffer(sf::BufferHandle target, const void* data, uint64_t
     return sf::Result::Ok;
 }
 
-void GpuUpload::barrier(sf::TextureHandle texture, sf::Access before, sf::Access after) {
+void GpuUpload::barrier(sf::TextureHandle texture, uint32_t layer, sf::Access before,
+                        sf::Access after) {
     sf::TextureBarrier barrier[1];
     barrier[0].texture = texture;
     barrier[0].before = before;
     barrier[0].after = after;
+    barrier[0].baseLayer = layer;
+    barrier[0].layerCount = 1;
     cmd_->barrier({}, barrier);
 }
 
 sf::Result GpuUpload::texture(sf::TextureHandle target, const uint8_t* pixels, uint32_t width,
-                              uint32_t height, uint32_t mipCount, uint32_t texelBytes) {
+                              uint32_t height, uint32_t mipCount, uint32_t layer,
+                              uint32_t texelBytes) {
     sf::Result result = start();
     if (result != sf::Result::Ok) return result;
-    barrier(target, sf::Access::None, sf::Access::CopyWrite);
+    barrier(target, layer, sf::Access::None, sf::Access::CopyWrite);
     for (uint32_t mip = 0; mip < mipCount; ++mip) {
         const uint32_t rowBytes = width * texelBytes;
         const uint32_t pitch = (rowBytes + sf::kTextureRowAlignment - 1) /
@@ -100,6 +104,7 @@ sf::Result GpuUpload::texture(sf::TextureHandle target, const uint8_t* pixels, u
             copy.texture = target;
             copy.mip = mip;
             copy.origin.y = y;
+            copy.origin.zOrLayer = layer;
             copy.size = {width, rows, 1};
             cmd_->copyBufferToTexture(copy);
         }
@@ -107,6 +112,6 @@ sf::Result GpuUpload::texture(sf::TextureHandle target, const uint8_t* pixels, u
         width = std::max(width / 2, 1u);
         height = std::max(height / 2, 1u);
     }
-    barrier(target, sf::Access::CopyWrite, sf::Access::GraphicsRead);
+    barrier(target, layer, sf::Access::CopyWrite, sf::Access::GraphicsRead);
     return sf::Result::Ok;
 }

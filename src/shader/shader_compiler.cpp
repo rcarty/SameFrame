@@ -293,7 +293,14 @@ bool ShaderCompiler::compile(Backend backend, const char* name, ShaderProgram* o
     target.compilerOptionEntries = options;
     target.compilerOptionEntryCount = 2;
     const char* const paths[] = {impl_->directory.c_str()};
+    // Slang adds what a shader needs to the profile, and doesn't have to say so
+    slang::CompilerOptionEntry quiet;
+    quiet.name = slang::CompilerOptionName::DisableWarning;
+    quiet.value.kind = slang::CompilerOptionValueKind::String;
+    quiet.value.stringValue0 = "41012";
     slang::SessionDesc desc;
+    desc.compilerOptionEntries = &quiet;
+    desc.compilerOptionEntryCount = 1;
     desc.targets = &target;
     desc.targetCount = 1;
     desc.defaultMatrixLayoutMode = SLANG_MATRIX_LAYOUT_COLUMN_MAJOR;

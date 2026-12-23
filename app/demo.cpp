@@ -6,6 +6,7 @@
 
 #include "cube.h"
 #include "gltf_demo.h"
+#include "gpu_driven.h"
 #include "mpm.h"
 #include "shader_params.h"
 #include "triangle.h"
@@ -14,7 +15,7 @@ namespace sf = sameframe;
 
 namespace {
 
-constexpr const char* kNames[] = {"cube", "gltf", "mpm", "triangle"};
+constexpr const char* kNames[] = {"cube", "gltf", "gpu_driven", "mpm", "triangle"};
 
 struct Readback {
     sf::Image* image = nullptr;
@@ -49,6 +50,7 @@ sf::Span<const char* const> demoNames() { return kNames; }
 
 std::unique_ptr<Demo> makeDemo(const DemoOptions& options) {
     if (options.name == "cube") return std::make_unique<Cube>();
+    if (options.name == "gpu_driven") return std::make_unique<GpuDriven>();
     if (options.name == "mpm") return std::make_unique<Mpm>();
     if (options.name == "triangle") return std::make_unique<Triangle>();
     if (options.name == "gltf") return std::make_unique<GltfDemo>(options.scene);
