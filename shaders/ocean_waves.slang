@@ -52,11 +52,14 @@ float2 waveVector(uint2 at, uint cascade)
     return float2(signed) * (2 * kPi / kLengths[cascade]);
 }
 
+// some waves have exactly 6 across, which GPUs round either way
+static const float kFewest = 5.999;
+
 // every wave belongs to only one cascade, the first that has at least 6 of them across
 bool belongs(float k, uint cascade)
 {
-    float low = cascade == 0 ? 0 : 6 * 2 * kPi / kLengths[cascade];
-    float high = cascade + 1 < kCascades ? 6 * 2 * kPi / kLengths[cascade + 1]
+    float low = cascade == 0 ? 0 : kFewest * 2 * kPi / kLengths[cascade];
+    float high = cascade + 1 < kCascades ? kFewest * 2 * kPi / kLengths[cascade + 1]
                                          : 0.9 * kPi * kSize / kLengths[cascade];
     return k > low && k <= high;
 }
