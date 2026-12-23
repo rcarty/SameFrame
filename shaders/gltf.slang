@@ -2,6 +2,10 @@ import gltf_common;
 import ui;
 #if RAY_QUERY
 import bindless;
+// the depth pass and the main one have to put vertices in exactly the same place
+#define EXACT precise
+#else
+#define EXACT  // WGSL has nothing like it
 #endif
 
 struct Params
@@ -78,7 +82,7 @@ struct VertexInput
 
 struct VertexOutput
 {
-    float4 position : SV_Position;
+    [vk::invariant] float4 position : SV_Position;
     float3 world : WORLD;
     float3 normal : NORMAL;
     float4 tangent : TANGENT;
@@ -99,8 +103,10 @@ VertexOutput vertexMain(VertexInput input)
     float mirror = dot(x, cofactorX) < 0 ? -1.0 : 1.0;
 
     VertexOutput output;
-    output.world = float3(dot(push.x, local), dot(push.y, local), dot(push.z, local));
-    output.position = mul(scene.view.clipFromWorld, float4(output.world, 1));
+    EXACT float3 world = float3(dot(push.x, local), dot(push.y, local), dot(push.z, local));
+    EXACT float4 position = mul(scene.view.clipFromWorld, float4(world, 1));
+    output.world = world;
+    output.position = position;
     output.normal = mirror * float3(dot(cofactorX, input.normal), dot(cofactorY, input.normal),
                                     dot(cofactorZ, input.normal));
     float3 tangent = input.tangent.xyz;
@@ -383,7 +389,8 @@ float4 shade<Sunlight : ISunlight>(VertexOutput input, bool front)
     if (dot(facing, l) > 0)
     {
         color = directLight(n, v, l, diffuse, f0, roughness) * params.lightColor * params.lightStrength;
-        color *= Sunlight.at(input.world, facing, input.position.xy);
+        // bumps can face away from the sun when the surface doesn't
+        if (any(color > 0)) color *= Sunlight.at(input.world, facing, input.position.xy);
     }
 
     float3 reflected = environmentReflection(f0, roughness, saturate(dot(n, v)));
@@ -400,6 +407,14 @@ float4 fragmentMain(VertexOutput input, bool front : SV_IsFrontFace) : SV_Target
 }
 
 #if RAY_QUERY
+// for the depth pass, and only for materials with holes in them
+[shader("fragment")]
+void fragmentHoles(VertexOutput input)
+{
+    float alpha = material.baseColor.Sample(material.baseColorSampler, input.uv).a * material.constants.baseColor.a;
+    if (alpha < material.constants.alphaCutoff) discard;
+}
+
 [shader("fragment")]
 float4 fragmentRays(VertexOutput input, bool front : SV_IsFrontFace) : SV_Target
 {

@@ -41,7 +41,7 @@ private:
         sameframe::TextureHandle texture;
         sameframe::TextureViewHandle view;
     };
-    enum class DrawKind { Shadow, Mapped, Traced };
+    enum class DrawKind { Shadow, Depth, Mapped, Traced };
     // one shader file, with a bind group for each material
     struct Pipelines {
         ProgramLayout layout;
@@ -50,6 +50,7 @@ private:
         std::array<sameframe::PipelineHandle, kVariants> variants;
         // these trace their shadows, and are empty on GPUs that can't
         std::array<sameframe::PipelineHandle, kVariants> rayVariants;
+        std::array<sameframe::PipelineHandle, kVariants> depthVariants;
         sameframe::BindGroupHandle rays;
     };
     struct Programs {
@@ -89,6 +90,8 @@ private:
     void destroyDepth(sameframe::Device& device);
     void recordShadows(sameframe::CommandList& cmd, const std::array<Cascade, kCascades>& cascades,
                        GpuTimer& timer);
+    void recordDepth(sameframe::CommandList& cmd, GpuTimer& timer,
+                     sameframe::Span<const uint32_t> offsets) const;
     void recordDraws(sameframe::CommandList& cmd, const Pipelines& pipelines, DrawKind kind,
                      size_t first, size_t last, sameframe::Span<const uint32_t> offsets) const;
 

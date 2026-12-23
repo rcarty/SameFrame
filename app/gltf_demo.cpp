@@ -350,6 +350,7 @@ void GltfDemo::destroy(sf::Device& device, Programs& programs) {
     for (Pipelines* pipelines : {&programs.main, &programs.shadow}) {
         for (const sf::PipelineHandle pipeline : pipelines->variants) device.destroy(pipeline);
         for (const sf::PipelineHandle pipeline : pipelines->rayVariants) device.destroy(pipeline);
+        for (const sf::PipelineHandle pipeline : pipelines->depthVariants) device.destroy(pipeline);
         device.destroy(pipelines->rays);
         for (const sf::BindGroupHandle group : pipelines->materials) device.destroy(group);
         device.destroy(pipelines->shared);
@@ -497,7 +498,28 @@ sf::Result GltfDemo::createMain(sf::Device& device, const sf::ShaderProgram& pro
         if (hasRays_) {
             desc.name = "gltf with rays";
             desc.fragment = shaderCode(program, "fragmentRays");
+            // the depth pass has already found what's in front
+            desc.depthWrite = false;
+            desc.depthCompare = blended ? sf::CompareOp::Greater : sf::CompareOp::Equal;
             batch->add(desc, &out->rayVariants[draw.variant]);
+            desc.depthCompare = sf::CompareOp::Greater;
+        }
+    }
+    if (hasRays_) {
+        sf::RenderPipelineDesc depth = desc;
+        depth.name = "gltf depth";
+        depth.colorTargets = {};
+        depth.depthWrite = true;
+        added = {};
+        for (size_t i = 0; i < opaqueCount_; ++i) {
+            const size_t variant = draws_[i].shadowVariant;
+            if (added[variant]) continue;
+            added[variant] = true;
+            depth.fragment = {};
+            if ((variant & kMasked) != 0) depth.fragment = shaderCode(program, "fragmentHoles");
+            depth.cull = (variant & kDoubleSided) != 0 ? sf::CullMode::None : sf::CullMode::Back;
+            depth.frontCounterClockwise = (variant & kMirrored) == 0;
+            batch->add(depth, &out->depthVariants[variant]);
         }
     }
 
@@ -647,6 +669,10 @@ void GltfDemo::record(sf::CommandList& cmd, const DemoFrame& frame, const DemoTa
     toTarget[1].texture = depth_.texture;
     toTarget[1].after = sf::Access::DepthWrite;
     cmd.barrier({}, toTarget);
+    const uint32_t offsets[] = {static_cast<uint32_t>(params.offset),
+                                static_cast<uint32_t>(view.offset)};
+    const bool hasDepth = kind == DrawKind::Traced && params.cpu && view.cpu;
+    if (hasDepth) recordDepth(cmd, *target.timer, offsets);
     sf::ColorAttachment colors[1];
     colors[0].view = target.view;
     colors[0].clear[3] = 1.0f;
@@ -654,11 +680,10 @@ void GltfDemo::record(sf::CommandList& cmd, const DemoFrame& frame, const DemoTa
     pass.name = "gltf";
     pass.colors = colors;
     pass.depth.view = depth_.view;
+    if (hasDepth) pass.depth.load = sf::LoadOp::Load;
     pass.timestamps = target.timer->pass(pass.name);
     cmd.beginRenderPass(pass);
     if (params.cpu && view.cpu) {
-        const uint32_t offsets[] = {static_cast<uint32_t>(params.offset),
-                                    static_cast<uint32_t>(view.offset)};
         recordDraws(cmd, programs_.main, kind, 0, opaqueCount_, offsets);
         cmd.setPipeline(programs_.sky);
         cmd.setBindGroup(0, programs_.main.shared, offsets);
@@ -668,6 +693,24 @@ void GltfDemo::record(sf::CommandList& cmd, const DemoFrame& frame, const DemoTa
         recordDraws(cmd, programs_.main, kind, opaqueCount_, draws_.size(), offsets);
     }
     cmd.endRenderPass();
+}
+
+// so that rays are only traced for what ends up in the picture
+void GltfDemo::recordDepth(sf::CommandList& cmd, GpuTimer& timer,
+                           sf::Span<const uint32_t> offsets) const {
+    sf::RenderPassDesc pass;
+    pass.name = "gltf depth";
+    pass.depth.view = depth_.view;
+    pass.depth.store = sf::StoreOp::Store;
+    pass.timestamps = timer.pass(pass.name);
+    cmd.beginRenderPass(pass);
+    recordDraws(cmd, programs_.main, DrawKind::Depth, 0, opaqueCount_, offsets);
+    cmd.endRenderPass();
+    sf::TextureBarrier barrier[1];
+    barrier[0].texture = depth_.texture;
+    barrier[0].before = sf::Access::DepthWrite;
+    barrier[0].after = sf::Access::DepthWrite;
+    cmd.barrier({}, barrier);
 }
 
 void GltfDemo::recordShadows(sf::CommandList& cmd, const std::array<Cascade, kCascades>& cascades,
@@ -700,19 +743,22 @@ void GltfDemo::recordShadows(sf::CommandList& cmd, const std::array<Cascade, kCa
 
 void GltfDemo::recordDraws(sf::CommandList& cmd, const Pipelines& pipelines, DrawKind kind,
                            size_t first, size_t last, sf::Span<const uint32_t> offsets) const {
+    const auto& handles = kind == DrawKind::Traced  ? pipelines.rayVariants
+                          : kind == DrawKind::Depth ? pipelines.depthVariants
+                                                    : pipelines.variants;
+    const bool byShadow = kind == DrawKind::Shadow || kind == DrawKind::Depth;
     cmd.setVertexBuffer(0, vertices_, 0);
     cmd.setIndexBuffer(indices_, 0, sf::IndexType::Uint32);
     size_t variant = kVariants;
     uint32_t material = 0;
     for (size_t i = first; i < last; ++i) {
         const Draw& draw = draws_[i];
-        const size_t wanted = kind == DrawKind::Shadow ? draw.shadowVariant : draw.variant;
+        const size_t wanted = byShadow ? draw.shadowVariant : draw.variant;
         const bool newPipeline = wanted != variant;
         if (newPipeline) {
-            const bool traced = kind == DrawKind::Traced;
-            cmd.setPipeline(traced ? pipelines.rayVariants[wanted] : pipelines.variants[wanted]);
+            cmd.setPipeline(handles[wanted]);
             cmd.setBindGroup(0, pipelines.shared, offsets);
-            if (traced) cmd.setBindGroup(2, pipelines.rays, {});
+            if (kind == DrawKind::Traced) cmd.setBindGroup(2, pipelines.rays, {});
         }
         if (newPipeline || draw.mesh.material != material) {
             const uint32_t materialOffsets[] = {0};
