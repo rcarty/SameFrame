@@ -82,7 +82,7 @@ bool TimingRun::start(const std::vector<sf::Device*>& devices, sf::ShaderCompile
     shutdown();
     setup_ = setup;
     report_ = {};
-    report_.demo = setup.demo.name;
+    report_.demo = setup.demo.label();
     report_.width = setup.width;
     report_.height = setup.height;
     report_.firstFrame = kSkippedFrames;

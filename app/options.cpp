@@ -4,6 +4,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <filesystem>
 #include <iterator>
 
 #include "backend.h"
@@ -50,6 +51,22 @@ bool parseNumber(const std::string& text, uint32_t* out) {
     return !text.empty() && *end == 0 && text[0] != '-' && value <= 1000000;
 }
 
+bool parseShader(const std::string& text, DemoOptions* out) {
+    out->name = "shader";
+    out->shader = text;
+    if (std::filesystem::path(text).extension() == ".slang") return true;
+    std::fprintf(stderr, "--shader needs a .slang file\n");
+    return false;
+}
+
+bool parseSize(const std::string& text, Options* out) {
+    constexpr uint32_t kMost = 8192;
+    const size_t cross = std::min(text.find('x'), text.size());
+    return parseNumber(text.substr(0, cross), &out->width) &&
+           parseNumber(text.substr(std::min(cross + 1, text.size())), &out->height) &&
+           out->width > 0 && out->height > 0 && out->width <= kMost && out->height <= kMost;
+}
+
 bool parseSetting(const std::string& text, ShaderParams* out) {
     const size_t equals = text.find('=');
     return equals != std::string::npos && out->set(text.substr(0, equals), text.substr(equals + 1));
@@ -60,15 +77,18 @@ bool parseOption(const std::string& name, const std::string& value, Options* out
         const char* name;
         std::string* out;
     };
-    const Text texts[] = {{"--image", &out->image},      {"--difference", &out->difference},
-                          {"--time", &out->times},       {"--adapter", &out->adapter},
-                          {"--scene", &out->demo.scene}, {"--camera", &out->camera}};
+    const Text texts[] = {{"--image", &out->image},     {"--difference", &out->difference},
+                          {"--time", &out->times},      {"--check", &out->check},
+                          {"--adapter", &out->adapter}, {"--scene", &out->demo.scene},
+                          {"--camera", &out->camera}};
     for (const Text& text : texts) {
         if (name != text.name) continue;
         *text.out = value;
         return !value.empty();
     }
     if (name == "--demo") return parseDemo(value, &out->demo.name);
+    if (name == "--shader") return parseShader(value, &out->demo);
+    if (name == "--size") return parseSize(value, out);
     if (name == "--switch-to") return parseDemo(value, &out->switchTo);
     if (name == "--backend") return parseBackends(value, &out->backends);
     if (name == "--view") return parseView(value, &out->view);
@@ -93,6 +113,7 @@ void printUsage() {
     std::fprintf(stderr,
                  "\n"
                  "  --scene file.glb\n"
+                 "  --shader file.slang     draws a shader of your own\n"
                  "  --camera file.txt       a camera saved from the panel\n"
                  "  --set name=value        starts a slider there, colours are r,g,b\n"
                  "in a window:\n"
@@ -102,7 +123,10 @@ void printUsage() {
                  "without a window:\n"
                  "  --image out.png         one picture per backend\n"
                  "  --difference out.png    how each backend differs from the first\n"
-                 "  --frame n               which frame those two draw\n"
+                 "  --check folder          says if your --shader matches on every backend, and\n"
+                 "                          saves a test case to the folder if it doesn't\n"
+                 "  --frame n               which frame those three draw\n"
+                 "  --size 1280x720         how big, for all of these\n"
                  "  --time out.csv          times one backend at a time, and draws out.svg\n"
                  "  --frames n              how many frames to time\n");
 }
@@ -116,6 +140,10 @@ bool parseOptions(int argc, char** argv, Options* out) {
         if (!help)
             std::fprintf(stderr, "can't use %s %s\n", argv[i], i + 1 < argc ? argv[i + 1] : "");
         printUsage();
+        return false;
+    }
+    if (!out->check.empty() && out->demo.name != "shader") {
+        std::fprintf(stderr, "--check needs --shader\n");
         return false;
     }
     if (!out->switchTo.empty() && out->frames < 2) {

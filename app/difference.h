@@ -21,9 +21,13 @@ public:
 
     // these three go between Ui::beginFrame() and Ui::endFrame()
     // `pane` counts from 0, which is the one the others are compared with
-    void update(size_t pane, const sameframe::Image& first, const sameframe::Image& other);
+    // only draw() needs the heat map
+    void update(size_t pane, const sameframe::Image& first, const sameframe::Image& other,
+                bool heatMap);
     void draw(size_t pane, const Rect& rect, const std::string& label);
     void clear();
+    // null until there's been a comparison
+    const sameframe::CompareResult* result(size_t pane) const;
 
     uint8_t tolerance = 2;
 
@@ -31,6 +35,7 @@ private:
     struct Item {
         std::unique_ptr<ImTextureData> texture;
         sameframe::CompareResult result;
+        bool compared = false;
     };
 
     void release(Item& item);

@@ -199,6 +199,8 @@ add_library(sameframe_demos STATIC
   app/program_layout.h
   app/shader_params.cpp
   app/shader_params.h
+  app/shader_check.cpp
+  app/shader_check.h
   app/shadow_cascades.cpp
   app/shadow_cascades.h
   app/timing.cpp
@@ -208,6 +210,8 @@ add_library(sameframe_demos STATIC
   app/triangle.h
   app/ui.cpp
   app/ui.h
+  app/user_shader.cpp
+  app/user_shader.h
   src/gpu_sort/sort_plan.cpp
   src/gpu_sort/sort_plan.h)
 target_include_directories(sameframe_demos PUBLIC app src)
@@ -284,6 +288,12 @@ add_executable(gltf_test tests/gltf_test.cpp)
 target_link_libraries(gltf_test PRIVATE sameframe_demos)
 sameframe_options(gltf_test)
 add_test(NAME gltf COMMAND gltf_test "${CMAKE_SOURCE_DIR}/shaders" "${CMAKE_SOURCE_DIR}/assets/materials.glb")
+
+add_executable(shader_check_test tests/shader_check_test.cpp)
+target_link_libraries(shader_check_test PRIVATE sameframe_demos)
+sameframe_options(shader_check_test)
+add_test(NAME shader_check COMMAND shader_check_test "${CMAKE_SOURCE_DIR}/shaders")
+set_tests_properties(shader_check PROPERTIES SKIP_RETURN_CODE 77)
 
 add_executable(gpu_driven_test tests/gpu_driven_test.cpp)
 target_link_libraries(gpu_driven_test PRIVATE sameframe_demos)

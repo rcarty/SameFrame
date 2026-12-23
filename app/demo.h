@@ -30,6 +30,10 @@ struct DemoTarget {
 struct DemoOptions {
     std::string name = "cube";
     std::string scene;
+    std::string shader;  // a .slang file for the shader demo, or empty for its example
+
+    // the file's name for the shader demo
+    std::string label() const;
 };
 
 class Demo {
@@ -58,6 +62,8 @@ public:
 
     // one line for the panel, or empty
     virtual std::string status() const { return {}; }
+    // why setShaders() failed, or empty
+    virtual std::string error() const { return {}; }
 };
 
 sameframe::Span<const char* const> demoNames();

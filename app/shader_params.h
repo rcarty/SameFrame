@@ -11,6 +11,8 @@ class ShaderParams {
 public:
     // sets a value by name, such as "tint" to "1,0.5,0", even before its shader is known
     bool set(const std::string& name, const std::string& text);
+    // the other way round
+    std::string text(const sameframe::ShaderParam& param) const;
     // false, with a message, if set() was given a name these shaders don't have
     bool checkNames(sameframe::Span<const sameframe::ShaderProgram> programs) const;
 

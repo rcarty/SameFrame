@@ -60,15 +60,22 @@ void DifferenceView::clear() {
     old_.erase(gone, old_.end());
 }
 
-void DifferenceView::update(size_t pane, const sf::Image& first, const sf::Image& other) {
+const sf::CompareResult* DifferenceView::result(size_t pane) const {
+    return pane < items_.size() && items_[pane].compared ? &items_[pane].result : nullptr;
+}
+
+void DifferenceView::update(size_t pane, const sf::Image& first, const sf::Image& other,
+                            bool heatMap) {
     if (items_.size() <= pane) items_.resize(pane + 1);
     Item& item = items_[pane];
     sf::CompareOptions options;
     options.tolerance = tolerance;
     options.compareAlpha = false;
     sf::Image heat;
-    item.result = sf::compareImages(first, other, options, &heat);
-    if (!item.result.sameSize) return;
+    item.result = sf::compareImages(first, other, options, heatMap ? &heat : nullptr);
+    item.compared = true;
+    if (!heatMap) release(item);
+    if (!heatMap || !item.result.sameSize) return;
     heat = shrink(heat);
     const auto width = static_cast<int>(heat.width);
     const auto height = static_cast<int>(heat.height);

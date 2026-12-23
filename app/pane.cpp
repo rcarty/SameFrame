@@ -1,5 +1,6 @@
 #include "pane.h"
 
+#include <algorithm>
 #include <chrono>
 #include <cstdio>
 #include <utility>
@@ -21,7 +22,9 @@ void Pane::onLog(sf::LogLevel level, const char* message, void* user) {
     auto* pane = static_cast<Pane*>(user);
     std::fprintf(stderr, "%s %s: %s\n", backendName(pane->desc_.backend),
                  kNames[static_cast<size_t>(level)], message);
-    if (level == sf::LogLevel::Error) pane->sawError_ = true;
+    if (level != sf::LogLevel::Error) return;
+    pane->sawError_ = true;
+    pane->lastError_ = message;
 }
 
 void Pane::onDevice(sf::Result result, sf::Device* device, void* user) {
@@ -122,12 +125,22 @@ void Pane::applyShaders() {
     }
     device_->waitIdle();
     error_.clear();
+    lastError_.clear();
     if (demo_->setShaders(*device_, {programs.data(), programs.size()}, format_) ==
         sf::Result::Ok) {
         programs_ = std::move(programs);
     } else {
-        error_ = "The shader compiled, but the demo can't use it";
+        error_ = demo_->error();
+        if (error_.empty())
+            error_ = "The shader compiled, but the demo can't use it\n" + lastError_;
+        error_ += "\n";
     }
+}
+
+bool Pane::isCurrent() const {
+    return !programs_.empty() && error_.empty() &&
+           std::none_of(shaders_.begin(), shaders_.end(),
+                        [](const LiveShader& shader) { return shader.isBroken(); });
 }
 
 std::string Pane::messages() const {

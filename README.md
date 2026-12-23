@@ -27,10 +27,30 @@ Save a file in `shaders` while it runs and every pane picks it up. If it doesn't
 - `--demo mpm` drops a marble knot made of particles onto the floor. Its material slider goes from jelly (0) to sand, snow and liquid (3).
 - `--demo gpu_driven` draws a planet with a ring of a million rocks. Compute shaders pick what's visible and write the draws, so the CPU does the same work however many there are. Set `occlusion` to 0 to draw hidden rocks too, or `freeze` to 1 to keep the current list while you fly around.
 - `--demo gltf` draws a glTF scene with metal and roughness materials, a sun that casts shadows, and a sky that lights it and shows in reflections. `--scene file.glb` picks the file, and without it you get the test scene in `assets`.
+- `--shader file.slang` runs a shader of your own, see below.
 - `--set size=0.5` starts a slider somewhere else, and can be used more than once.
 - `--camera file.txt` starts from a camera saved with the panel's **Save camera** button.
 
 `sameframe --help` lists the rest.
+
+### Your own shaders
+
+Drop a `.slang` file on the window, or start with `--shader file.slang`. It runs on every backend, its `params` become sliders, and it reloads when you save it. The panel says whether the pictures match, and which backends can't run it.
+
+It needs one of these, with every binding in a `ParameterBlock`. [example.slang](shaders/example.slang) is a good one to copy.
+
+- **A fragment shader** that covers the whole picture. It can bring a vertex shader too, which draws 3 vertices.
+- **A compute shader** with an `RWTexture2D<float4> output` the size of the picture. It can write to `output` but not read it.
+
+`import sameframe` and a `ConstantBuffer<Frame> frame` give it the time, the resolution and the camera. Your own textures and buffers aren't supported yet.
+
+GPUs can round differently without being wrong, so pictures match if no more than 1 pixel in 1,000 differs by more than 2 out of 255. If they don't match, **Save test case** makes a folder to attach to a bug report. It has the shader, each backend's picture and compiled code, the GPU and driver versions, and the command that runs it again.
+
+The same check works without a window. It times each backend too, only saves the folder if there's a difference, and fails if they don't all match:
+
+```sh
+sameframe --shader file.slang --check result
+```
 
 ### Comparing backends
 

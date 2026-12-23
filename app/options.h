@@ -14,6 +14,7 @@ struct Options {
     std::string image;
     std::string difference;
     std::string times;
+    std::string check;
     std::string adapter;
     std::string camera;
     std::string switchTo;
@@ -23,8 +24,12 @@ struct Options {
     View view = View::Picture;
     uint64_t frame = 0;   // the one to save as an image
     uint32_t frames = 0;  // 0 means no limit
+    uint32_t width = 1280;
+    uint32_t height = 720;
 
-    bool needsWindow() const { return image.empty() && difference.empty() && times.empty(); }
+    bool needsWindow() const {
+        return image.empty() && difference.empty() && times.empty() && check.empty();
+    }
 };
 
 // prints how to use it on failure

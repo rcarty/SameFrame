@@ -1,18 +1,27 @@
 #include "demo.h"
 
+#include <filesystem>
+
 #include "cube.h"
 #include "gltf_demo.h"
 #include "gpu_driven.h"
 #include "headless.h"
 #include "mpm.h"
 #include "triangle.h"
+#include "user_shader.h"
 
 namespace sf = sameframe;
 
 namespace {
 
-constexpr const char* kNames[] = {"cube", "gltf", "gpu_driven", "mpm", "triangle"};
+constexpr const char* kNames[] = {"cube", "gltf", "gpu_driven", "mpm", "shader", "triangle"};
 
+}
+
+std::string DemoOptions::label() const {
+    if (name != "shader") return name;
+    if (shader.empty()) return "example";
+    return std::filesystem::path(shader).stem().string();
 }
 
 void Demo::startCamera(sf::OrbitController& orbit, sf::Camera& camera) const {
@@ -32,6 +41,7 @@ std::unique_ptr<Demo> makeDemo(const DemoOptions& options) {
     if (options.name == "cube") return std::make_unique<Cube>();
     if (options.name == "gpu_driven") return std::make_unique<GpuDriven>();
     if (options.name == "mpm") return std::make_unique<Mpm>();
+    if (options.name == "shader") return std::make_unique<UserShader>(options.shader);
     if (options.name == "triangle") return std::make_unique<Triangle>();
     if (options.name == "gltf") return std::make_unique<GltfDemo>(options.scene);
     return nullptr;

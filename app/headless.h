@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <string>
 #include <vector>
 
 #include "demo.h"
@@ -28,6 +29,8 @@ public:
     sameframe::Span<const sameframe::ShaderProgram> programs() const {
         return {programs_.data(), programs_.size()};
     }
+    // from the compiler or the demo, also printed
+    const std::string& messages() const { return messages_; }
     // for the last frame
     double cpuMilliseconds() const { return cpuMilliseconds_; }
 
@@ -37,6 +40,7 @@ private:
 
     Demo* demo_ = nullptr;
     std::vector<sameframe::ShaderProgram> programs_;
+    std::string messages_;
     OffscreenTarget target_;
     double cpuMilliseconds_ = 0.0;
 };

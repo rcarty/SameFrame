@@ -16,10 +16,14 @@ public:
     ShaderCompiler(const ShaderCompiler&) = delete;
     ShaderCompiler& operator=(const ShaderCompiler&) = delete;
 
+    // a name in the shader folder, or the path of any other .slang file
     std::string path(const char* name) const;
 
-    // name has no folder or extension, and every entry point in the file is compiled
+    // compiles every entry point in the file
     bool compile(Backend backend, const char* name, ShaderProgram* out, std::string* messages);
+
+    // empty on the web
+    static std::string version();
 
 private:
     struct Impl;

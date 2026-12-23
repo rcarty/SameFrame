@@ -10,11 +10,13 @@ namespace sf = sameframe;
 sf::Result HeadlessDemo::init(sf::Device& device, Demo& demo, sf::ShaderCompiler& compiler,
                               uint32_t width, uint32_t height) {
     demo_ = &demo;
+    messages_.clear();
     for (const char* name : demo.shaders()) {
         sf::ShaderProgram program;
         std::string messages;
         const bool compiled = compiler.compile(device.caps().backend, name, &program, &messages);
         std::fprintf(stderr, "%s", messages.c_str());
+        messages_ += messages;
         if (!compiled) return sf::Result::InvalidArgument;
         programs_.push_back(std::move(program));
     }
@@ -23,6 +25,8 @@ sf::Result HeadlessDemo::init(sf::Device& device, Demo& demo, sf::ShaderCompiler
     if (result == sf::Result::Ok) result = demo.init(device);
     if (result == sf::Result::Ok) {
         result = demo.setShaders(device, {programs_.data(), programs_.size()}, kFormat);
+        if (!demo.error().empty()) std::fprintf(stderr, "%s\n", demo.error().c_str());
+        messages_ += demo.error();
     }
     if (result == sf::Result::Ok) result = demo.resize(device, width, height);
     return result;

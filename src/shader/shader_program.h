@@ -23,10 +23,16 @@ struct ShaderParam {
     float value[4] = {};
 };
 
+struct ShaderBinding {
+    std::string name;
+    uint32_t bytes = 0;  // of a constant buffer
+};
+
 struct ShaderGroup {
     std::string name;
     uint32_t nativeSpace = 0;
     std::vector<BindGroupLayoutEntry> entries;
+    std::vector<ShaderBinding> bindings;  // one for each entry
 };
 
 struct ShaderEntryPoint {

@@ -29,6 +29,8 @@ const BackendInfo& info(sf::Backend backend) { return kBackends[static_cast<size
 
 const char* backendName(sf::Backend backend) { return info(backend).name; }
 
+const char* shaderExtension(sf::Backend backend) { return info(backend).shaderExtension; }
+
 bool parseBackend(const char* text, sf::Backend* out) {
     for (size_t i = 0; i < std::size(kBackends); ++i) {
         if (std::strcmp(text, kBackends[i].option) == 0) {

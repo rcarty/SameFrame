@@ -18,7 +18,8 @@ bool LiveShader::update(sf::ShaderCompiler& compiler) {
 bool LiveShader::compile(sf::ShaderCompiler& compiler) {
     messages_.clear();
     sf::ShaderProgram program;
-    if (!compiler.compile(backend_, name_.c_str(), &program, &messages_)) return false;
+    broken_ = !compiler.compile(backend_, name_.c_str(), &program, &messages_);
+    if (broken_) return false;
     program_ = std::move(program);
     files_.watch(program_.files);
     return true;

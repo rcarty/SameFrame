@@ -70,6 +70,27 @@ bool ShaderParams::set(const std::string& name, const std::string& text) {
     return true;
 }
 
+std::string ShaderParams::text(const sf::ShaderParam& param) const {
+    uint32_t bits[4] = {};
+    setStart(param, bits);
+    if (const Value* known = find(param)) std::copy_n(known->bits, 4, bits);
+    std::string out;
+    for (uint32_t i = 0; i < param.components; ++i) {
+        char number[32];
+        if (param.type == sf::ParamType::Float) {
+            float value = 0.0f;
+            std::memcpy(&value, &bits[i], sizeof(value));
+            std::snprintf(number, sizeof(number), "%.9g", static_cast<double>(value));
+        } else if (param.type == sf::ParamType::Int) {
+            std::snprintf(number, sizeof(number), "%d", static_cast<int>(bits[i]));
+        } else {
+            std::snprintf(number, sizeof(number), "%u", bits[i]);
+        }
+        out += (i > 0 ? "," : "") + std::string(number);
+    }
+    return out;
+}
+
 bool ShaderParams::checkNames(sf::Span<const sf::ShaderProgram> programs) const {
     bool ok = true;
     for (const Override& item : overrides_) {

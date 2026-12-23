@@ -72,6 +72,10 @@ public:
         return {programs_.data(), programs_.size()};
     }
     std::string messages() const;
+    // false if it's still drawing an older shader, or nothing
+    bool isCurrent() const;
+    // the last thing its device complained about
+    std::string& lastError() { return lastError_; }
     double cpuMilliseconds() const { return cpuMilliseconds_; }
     const GpuTimer& gpuTimer() const { return timer_; }
     bool sawError() const { return sawError_; }
@@ -98,6 +102,7 @@ private:
     std::vector<LiveShader> shaders_;
     std::vector<sameframe::ShaderProgram> programs_;
     std::string error_;
+    std::string lastError_;
     UiRenderer ui_;
     GpuTimer timer_;
     OffscreenTarget offscreen_;

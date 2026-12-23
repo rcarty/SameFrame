@@ -5,6 +5,9 @@
 
 #include <algorithm>
 #include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <iterator>
 #include <utility>
 
 namespace sameframe {
@@ -45,6 +48,28 @@ ShaderStage stageOf(SlangStage stage) {
         default:
             return ShaderStage::None;
     }
+}
+
+ShaderStage without(ShaderStage stages, ShaderStage unwanted) {
+    return static_cast<ShaderStage>(static_cast<uint32_t>(stages) &
+                                    ~static_cast<uint32_t>(unwanted));
+}
+
+bool isFile(const std::string& name) { return std::filesystem::path(name).extension() == ".slang"; }
+
+std::string folderOf(const std::string& file) {
+    const std::string folder = std::filesystem::path(file).parent_path().string();
+    return folder.empty() ? "." : folder;
+}
+
+void makeWriteOnly(std::vector<uint8_t>* wgsl) {
+    const std::string from = "<rgba32float, read_write>";
+    const std::string to = "<rgba32float, write>";
+    std::string text(wgsl->begin(), wgsl->end());
+    for (size_t at = text.find(from); at != std::string::npos; at = text.find(from, at)) {
+        text.replace(at, from.size(), to);
+    }
+    wgsl->assign(text.begin(), text.end());
 }
 
 void append(std::string* messages, slang::IBlob* blob) {
@@ -117,7 +142,7 @@ bool readParams(slang::VariableLayoutReflection* buffer, ShaderProgram* out,
     return true;
 }
 
-bool readTexture(slang::TypeReflection* type, bool writable, BindGroupLayoutEntry* out) {
+bool readTexture(slang::TypeReflection* type, BindGroupLayoutEntry* out) {
     const unsigned shape = type->getResourceShape();
     const bool array = (shape & SLANG_TEXTURE_ARRAY_FLAG) != 0;
     switch (shape & SLANG_RESOURCE_BASE_SHAPE_MASK) {
@@ -133,7 +158,6 @@ bool readTexture(slang::TypeReflection* type, bool writable, BindGroupLayoutEntr
         default:
             return false;
     }
-    if (writable) return false;
     out->type = BindingType::SampledTexture;
     const Scalar scalar = type->getResourceResultType()->getScalarType();
     if ((shape & SLANG_TEXTURE_SHADOW_FLAG) != 0) {
@@ -142,6 +166,18 @@ bool readTexture(slang::TypeReflection* type, bool writable, BindGroupLayoutEntr
         out->sampleType = SampleType::Uint;
     }
     return scalar == Scalar::Float32 || scalar == Scalar::UInt32;
+}
+
+// Slang calls every one read_write in WGSL, which only a few formats allow, so these are write-only
+bool readStorageTexture(slang::VariableLayoutReflection* field, BindGroupLayoutEntry* out) {
+    slang::TypeReflection* type = field->getType();
+    slang::TypeReflection* element = type->getResourceResultType();
+    const SlangImageFormat format = field->getImageFormat();
+    out->type = BindingType::StorageTextureWrite;
+    out->storageFormat = Format::RGBA32Float;
+    return type->getResourceShape() == SLANG_TEXTURE_2D &&
+           element->getScalarType() == Scalar::Float32 && element->getColumnCount() == 4 &&
+           (format == SLANG_IMAGE_FORMAT_unknown || format == SLANG_IMAGE_FORMAT_rgba32f);
 }
 
 bool readResource(slang::VariableLayoutReflection* field, BindGroupLayoutEntry* out) {
@@ -160,7 +196,8 @@ bool readResource(slang::VariableLayoutReflection* field, BindGroupLayoutEntry* 
     const bool writable = type->getResourceAccess() != SLANG_RESOURCE_ACCESS_READ;
     const unsigned shape = type->getResourceShape() & SLANG_RESOURCE_BASE_SHAPE_MASK;
     if (shape != SLANG_STRUCTURED_BUFFER && shape != SLANG_BYTE_ADDRESS_BUFFER) {
-        return readTexture(type, writable, out);
+        if (writable) return readStorageTexture(field, out);
+        return readTexture(type, out);
     }
     out->type = writable ? BindingType::StorageBufferReadWrite : BindingType::StorageBufferRead;
     if (shape == SLANG_STRUCTURED_BUFFER) {
@@ -187,11 +224,18 @@ bool readGroup(slang::VariableLayoutReflection* block, ShaderStage stages, Shade
         entry.slot = category == Category::DescriptorTableSlot ? entry.nativeSlot : i;
         entry.stages = stages;
         // WebGPU won't show writable storage to a vertex shader
-        if (entry.type == BindingType::StorageBufferReadWrite &&
-            hasAny(stages, ShaderStage::Vertex)) {
-            entry.stages = ShaderStage::Fragment;
+        if (entry.type == BindingType::StorageBufferReadWrite ||
+            entry.type == BindingType::StorageTextureWrite) {
+            entry.stages = without(stages, ShaderStage::Vertex);
         }
         group.entries.push_back(entry);
+        ShaderBinding binding;
+        binding.name = field->getName();
+        if (entry.type == BindingType::UniformBufferDynamic) {
+            binding.bytes =
+                static_cast<uint32_t>(field->getTypeLayout()->getElementTypeLayout()->getSize());
+        }
+        group.bindings.push_back(std::move(binding));
         if (std::strcmp(field->getName(), "params") == 0 &&
             entry.type == BindingType::UniformBufferDynamic && !readParams(field, out, messages)) {
             return false;
@@ -273,8 +317,10 @@ ShaderCompiler::ShaderCompiler(std::string directory) : impl_(std::make_unique<I
 ShaderCompiler::~ShaderCompiler() = default;
 
 std::string ShaderCompiler::path(const char* name) const {
-    return impl_->directory + "/" + name + ".slang";
+    return isFile(name) ? name : impl_->directory + "/" + name + ".slang";
 }
+
+std::string ShaderCompiler::version() { return spGetBuildTagString(); }
 
 bool ShaderCompiler::compile(Backend backend, const char* name, ShaderProgram* out,
                              std::string* messages) {
@@ -292,7 +338,9 @@ bool ShaderCompiler::compile(Backend backend, const char* name, ShaderProgram* o
     target.profile = impl_->global->findProfile(format.profile);
     target.compilerOptionEntries = options;
     target.compilerOptionEntryCount = 2;
-    const char* const paths[] = {impl_->directory.c_str()};
+    // a file of your own finds the files next to it first
+    const std::string folder = isFile(name) ? folderOf(name) : impl_->directory;
+    const char* const paths[] = {folder.c_str(), impl_->directory.c_str()};
     // Slang adds what a shader needs to the profile, and doesn't have to say so
     slang::CompilerOptionEntry quiet;
     quiet.name = slang::CompilerOptionName::DisableWarning;
@@ -305,7 +353,7 @@ bool ShaderCompiler::compile(Backend backend, const char* name, ShaderProgram* o
     desc.targetCount = 1;
     desc.defaultMatrixLayoutMode = SLANG_MATRIX_LAYOUT_COLUMN_MAJOR;
     desc.searchPaths = paths;
-    desc.searchPathCount = 1;
+    desc.searchPathCount = 2;
     const slang::PreprocessorMacroDesc macros[] = {
         {"BINDLESS", backend == Backend::WebGPU ? "0" : "1"}};
     desc.preprocessorMacros = macros;
@@ -317,7 +365,17 @@ bool ShaderCompiler::compile(Backend backend, const char* name, ShaderProgram* o
         return fail(messages, name, "can't start a Slang session");
     }
     Slang::ComPtr<slang::IBlob> diagnostics;
-    slang::IModule* module = session->loadModule(name, diagnostics.writeRef());
+    slang::IModule* module = nullptr;
+    if (isFile(name)) {
+        std::ifstream file(name, std::ios::binary);
+        if (!file) return fail(messages, name, "can't open this file");
+        const std::string source{std::istreambuf_iterator<char>(file), {}};
+        const std::string stem = std::filesystem::path(name).stem().string();
+        module = session->loadModuleFromSourceString(stem.c_str(), name, source.c_str(),
+                                                     diagnostics.writeRef());
+    } else {
+        module = session->loadModule(name, diagnostics.writeRef());
+    }
     append(messages, diagnostics);
     if (!module) return false;
 
@@ -351,6 +409,7 @@ bool ShaderCompiler::compile(Backend backend, const char* name, ShaderProgram* o
         if (SLANG_FAILED(result) || !code) return false;
         const auto* bytes = static_cast<const uint8_t*>(code->getBufferPointer());
         program.entryPoints[i].code.assign(bytes, bytes + code->getBufferSize());
+        if (backend == Backend::WebGPU) makeWriteOnly(&program.entryPoints[i].code);
         program.bindless = program.bindless || usesBindless(linked, static_cast<SlangInt>(i));
     }
     if (program.bindless && backend == Backend::WebGPU) {

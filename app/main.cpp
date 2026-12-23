@@ -4,8 +4,10 @@
 #include <algorithm>
 #include <cctype>
 #include <cstdio>
+#include <filesystem>
 #include <memory>
 #include <string>
+#include <system_error>
 #include <vector>
 
 #include "app.h"
@@ -21,6 +23,7 @@
 #include "panel.h"
 #include "sameframe/rhi.h"
 #include "shader/shader_compiler.h"
+#include "shader_check.h"
 #include "timing.h"
 #include "window.h"
 
@@ -28,8 +31,6 @@ namespace sf = sameframe;
 
 namespace {
 
-constexpr uint32_t kWidth = 1280;
-constexpr uint32_t kHeight = 720;
 constexpr uint32_t kTimedFrames = 200;
 
 bool createPanes(const Options& options, sf::ShaderCompiler& compiler, Panes* out) {
@@ -94,10 +95,10 @@ bool drawImage(const Options& options, sf::ShaderCompiler& compiler, App& app, s
                sf::Image* out) {
     const std::unique_ptr<Demo> demo = makeDemo(options.demo);
     HeadlessDemo headless;
-    const bool ok = headless.init(device, *demo, compiler, kWidth, kHeight) == sf::Result::Ok &&
-                    options.params.checkNames(headless.programs()) &&
-                    startCamera(options, *demo, app) &&
-                    headless.drawImage(device, app.frame, options.params, out) == sf::Result::Ok;
+    const bool ok =
+        headless.init(device, *demo, compiler, options.width, options.height) == sf::Result::Ok &&
+        options.params.checkNames(headless.programs()) && startCamera(options, *demo, app) &&
+        headless.drawImage(device, app.frame, options.params, out) == sf::Result::Ok;
     headless.shutdown(device);
     return ok;
 }
@@ -127,7 +128,9 @@ bool writeImages(const Panes& panes, const Options& options, sf::ShaderCompiler&
         const sf::CompareResult result = sf::compareImages(first, image, {}, &heat);
         const std::string names =
             std::string(backendName(panes[0]->backend())) + " and " + backendName(pane->backend());
-        std::printf("%s\n", describeDifference(result, uint64_t{kWidth} * kHeight, names).c_str());
+        std::printf(
+            "%s\n",
+            describeDifference(result, uint64_t{options.width} * options.height, names).c_str());
         if (!saveImage(imagePath(options.difference, *pane, panes.size() > 2), heat)) return false;
     }
     return true;
@@ -139,13 +142,14 @@ bool startTiming(App& app, const Panes& panes, sf::ShaderCompiler& compiler, boo
     setup.camera = app.frame.camera;
     setup.demoCamera = demoCamera;
     setup.params = app.params;
-    setup.width = kWidth;
-    setup.height = kHeight;
+    setup.width = app.width;
+    setup.height = app.height;
     setup.frames = app.timedFrames;
     std::vector<sf::Device*> devices;
     devices.reserve(panes.size());
     for (const auto& pane : panes) devices.push_back(&pane->device());
     if (app.timing.start(devices, compiler, setup)) return true;
+    app.saved = "Can't time this, as it doesn't run on every backend";
     std::fprintf(stderr, "can't time this demo\n");
     return false;
 }
@@ -163,6 +167,94 @@ bool writeTimes(const Panes& panes, const Options& options, sf::ShaderCompiler& 
     printTimes(report);
     return saveCsv(options.times, report) &&
            saveGraph(withoutExtension(options.times) + ".svg", report);
+}
+
+ShaderCheck runCheck(const App& app, const Panes& panes, sf::ShaderCompiler& compiler,
+                     uint32_t width, uint32_t height) {
+    CheckSetup setup;
+    setup.demo = app.demo;
+    setup.frame = app.frame;
+    setup.params = app.params;
+    setup.orbitDistance = app.orbit.distance;
+    setup.width = width;
+    setup.height = height;
+    std::vector<CheckDevice> devices;
+    for (const auto& pane : panes) {
+        pane->lastError().clear();
+        devices.push_back({&pane->device(), &pane->lastError()});
+    }
+    return checkShader(devices, compiler, setup);
+}
+
+// the ones that can run it, one at a time
+bool timeCheck(App& app, const Panes& panes, const ShaderCheck& check,
+               sf::ShaderCompiler& compiler) {
+    TimingSetup setup;
+    setup.demo = check.setup.demo;
+    setup.camera = check.setup.frame.camera;
+    setup.params = check.setup.params;
+    setup.width = check.setup.width;
+    setup.height = check.setup.height;
+    setup.frames = app.timedFrames;
+    std::vector<sf::Device*> devices;
+    for (size_t i = 0; i < panes.size(); ++i) {
+        if (check.backends[i].error.empty()) devices.push_back(&panes[i]->device());
+    }
+    if (!app.timing.start(devices, compiler, setup)) return false;
+    constexpr double kNoRush = 1000.0;
+    while (app.timing.step(kNoRush)) waitForBrowser();
+    return !app.timing.failed();
+}
+
+// true if they all match
+bool checkFromCommandLine(const Panes& panes, const Options& options, sf::ShaderCompiler& compiler,
+                          App& app) {
+    std::error_code error;
+    if (panes.size() < 2) {
+        std::fprintf(stderr, "--check needs two backends\n");
+        return false;
+    }
+    if (std::filesystem::exists(options.check, error) &&
+        !std::filesystem::is_empty(options.check, error)) {
+        std::fprintf(stderr, "%s already has something in it\n", options.check.c_str());
+        return false;
+    }
+    if (!startCamera(options, *makeDemo(options.demo), app)) return false;
+    app.frame.number = options.frame;
+    const ShaderCheck check = runCheck(app, panes, compiler, options.width, options.height);
+    if (!check.worksAnywhere()) {
+        std::fprintf(stderr, "this shader doesn't run on any backend\n");
+        return false;
+    }
+    for (const BackendCheck& backend : check.backends) {
+        if (backend.program.entryPoints.empty()) continue;
+        if (!options.params.checkNames({&backend.program, 1})) return false;
+        break;
+    }
+    const bool timed = timeCheck(app, panes, check, compiler);
+    if (timed) printTimes(app.timing.report());
+    std::printf("\n");
+    for (const std::string& line : describeCheck(check)) std::printf("%s\n", line.c_str());
+    if (check.matches()) {
+        std::printf("\nEvery backend matches\n");
+        return true;
+    }
+    if (saveTestCase(options.check, check, timed ? &app.timing.report() : nullptr)) {
+        std::printf("\nThey don't all match, so there's a test case in %s\n",
+                    options.check.c_str());
+    }
+    return false;
+}
+
+void saveFromWindow(App& app, const Panes& panes, sf::ShaderCompiler& compiler) {
+    // the size they're drawn at now, as it could matter
+    uint32_t width = panes[0]->rect().width;
+    for (const auto& pane : panes) width = std::min(width, pane->rect().width);
+    const ShaderCheck check = runCheck(app, panes, compiler, width, panes[0]->rect().height);
+    const std::string name = saveName("case", app.demo.label());
+    app.saved = check.worksAnywhere()
+                    ? saveMessage(saveTestCase(name, check, nullptr), name)
+                    : "Nothing to save, as this shader doesn't run on any backend";
 }
 
 Rect paneRect(SDL_Window* window, size_t index, size_t count) {
@@ -196,6 +288,17 @@ void moveCamera(App& app, const SDL_Event& event) {
 
 void handleEvent(App& app, const SDL_Event& event) {
     if (event.type == SDL_EVENT_QUIT) app.running = false;
+    if (event.type == SDL_EVENT_DROP_FILE && event.drop.data) {
+        const std::string path = event.drop.data;
+        if (std::filesystem::path(path).extension() == ".slang") {
+            app.demo.shader = path;
+            app.nextDemo = "shader";
+            app.saved.clear();
+        } else {
+            app.saved = "Only .slang files can be dropped here";
+        }
+        return;
+    }
     if (app.ui.handleEvent(event)) return;
 #if !defined(__EMSCRIPTEN__)
     if (event.type == SDL_EVENT_KEY_DOWN && event.key.key == SDLK_ESCAPE) app.running = false;
@@ -212,7 +315,7 @@ std::string windowTitle(const Panes& panes) {
     return title;
 }
 
-// true if any pane can run it, and the others show why not
+// true if any pane has it, even if its shader needs fixing first
 bool startDemo(App& app, const Panes& panes, const std::string& name) {
     app.demo.name = name;
     app.orbit = {};
@@ -222,7 +325,8 @@ bool startDemo(App& app, const Panes& panes, const std::string& name) {
         if (!pane->setDemo(app.demo)) {
             std::fprintf(stderr, "%s: %s\n", backendName(pane->backend()),
                          pane->messages().c_str());
-        } else if (!started) {
+        }
+        if (!started && pane->demo()) {
             pane->demo()->startCamera(app.orbit, app.frame.camera);
             started = true;
         }
@@ -232,7 +336,7 @@ bool startDemo(App& app, const Panes& panes, const std::string& name) {
 
 // compares the last pictures that arrived, then asks for the next ones
 void updateDifference(App& app, const Panes& panes) {
-    if (!app.showsDifference || panes.size() < 2) {
+    if (!app.compares() || panes.size() < 2) {
         app.difference.clear();
         return;
     }
@@ -241,7 +345,9 @@ void updateDifference(App& app, const Panes& panes) {
     const sf::Image* first = panes[0]->captured(app.capture);
     for (size_t i = 1; i < panes.size(); ++i) {
         const sf::Image* other = panes[i]->captured(app.capture);
-        if (!waiting && first && other) app.difference.update(i, *first, *other);
+        if (!waiting && first && other)
+            app.difference.update(i, *first, *other, app.showsDifference);
+        if (!app.showsDifference) continue;
         app.difference.draw(i, panes[i]->rect(),
                             std::string(backendName(panes[0]->backend())) + " and " +
                                 backendName(panes[i]->backend()));
@@ -255,7 +361,7 @@ bool drawPanes(const Panes& panes, const App& app, bool capture) {
     for (size_t i = 0; i < panes.size(); ++i) {
         const Rect rect = paneRect(app.window, i, panes.size());
         if (rect != panes[i]->rect()) ok = panes[i]->move(rect) && ok;
-        if (!app.showsDifference || panes.size() < 2) continue;
+        if (!app.compares() || panes.size() < 2) continue;
         // panes can be a pixel apart in width, so use the narrowest
         frame.offscreenWidth = i == 0 ? rect.width : std::min(frame.offscreenWidth, rect.width);
         frame.offscreenHeight = rect.height;
@@ -332,6 +438,10 @@ bool runLoop(App& app, const Panes& panes, const Options& options, sf::ShaderCom
         }
         if (!drawFrame(app, panes)) return false;
         ++drawn;
+        if (app.wantsTestCase) {
+            app.wantsTestCase = false;
+            saveFromWindow(app, panes, compiler);
+        }
         if (app.wantsTiming) {
             app.wantsTiming = false;
             app.showsTimes = false;
@@ -357,7 +467,8 @@ bool runWindow(App& app, const Panes& panes, const Options& options, sf::ShaderC
     if (panes.size() > 1) SDL_SetHint(SDL_HINT_VIDEO_DRIVER, "windows,x11");
     if (SDL_Init(SDL_INIT_VIDEO)) {
         app.window = SDL_CreateWindow(
-            windowTitle(panes).c_str(), static_cast<int>(kWidth), static_cast<int>(kHeight),
+            windowTitle(panes).c_str(), static_cast<int>(options.width),
+            static_cast<int>(options.height),
             SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY | SDL_WINDOW_FILL_DOCUMENT);
     }
     if (!app.window) {
@@ -383,7 +494,11 @@ int main(int argc, char** argv) {
     App app;
     app.demo = options.demo;
     app.params = options.params;
-    app.timedFrames = !options.times.empty() && options.frames > 0 ? options.frames : kTimedFrames;
+    app.width = options.width;
+    app.height = options.height;
+    app.timedFrames = kTimedFrames;
+    const bool times = !options.times.empty() || !options.check.empty();
+    if (times && options.frames > 0) app.timedFrames = options.frames;
 
     sf::ShaderCompiler compiler(SAMEFRAME_SHADER_DIR);
     Panes panes;
@@ -393,6 +508,9 @@ int main(int argc, char** argv) {
     } else if (ok) {
         if (!options.image.empty() || !options.difference.empty()) {
             ok = writeImages(panes, options, compiler, app);
+        }
+        if (ok && !options.check.empty()) {
+            ok = checkFromCommandLine(panes, options, compiler, app);
         }
         if (ok && !options.times.empty()) ok = writeTimes(panes, options, compiler, app);
     }

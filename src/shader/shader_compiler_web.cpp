@@ -20,6 +20,8 @@ std::string ShaderCompiler::path(const char* name) const {
     return impl_->directory + "/" + name + ".program";
 }
 
+std::string ShaderCompiler::version() { return {}; }
+
 bool ShaderCompiler::compile(Backend /*backend*/, const char* name, ShaderProgram* out,
                              std::string* messages) {
     std::ifstream file(path(name), std::ios::binary);

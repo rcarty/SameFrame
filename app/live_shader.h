@@ -14,6 +14,8 @@ public:
     bool update(sameframe::ShaderCompiler& compiler);
 
     const sameframe::ShaderProgram& program() const { return program_; }
+    // the last save didn't compile
+    bool isBroken() const { return broken_; }
     const std::string& messages() const { return messages_; }
 
 private:
@@ -23,5 +25,6 @@ private:
     std::string name_;
     sameframe::ShaderProgram program_;
     std::string messages_;
+    bool broken_ = false;
     FileWatch files_;
 };
