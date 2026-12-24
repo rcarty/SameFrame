@@ -47,6 +47,10 @@ const KnownCause kKnownCauses[] = {
     {"webgpu", "non-host-shareable", "Slang: a `bool` in a storage buffer makes invalid WGSL"},
     {"webgpu", "error: _ cannot be represented as _",
      "Slang: a constant shift that overflows makes invalid WGSL"},
+    {"webgpu", "cannot take the address of an rvalue",
+     "Dawn: its Metal code puts a type cast in brackets, which can read as something else"},
+    {"webgpu", "XPC_ERROR_CONNECTION_INTERRUPTED", "Apple: its shader compiler crashes"},
+    {"metal", "XPC_ERROR_CONNECTION_INTERRUPTED", "Apple: its shader compiler crashes"},
     {"d3d12", "crashed in compile",
      "Slang, or maybe DXC: a crash while compiling, so far always from a constant `select`"},
 };
