@@ -1,5 +1,6 @@
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 
 #include "strict/tests.h"
 #include "strict/values.h"
@@ -145,6 +146,9 @@ void mipBlend(Gpu& gpu, Check& check) {
     sf::SamplerDesc sampler;
     sampler.minFilter = sampler.magFilter = sf::Filter::Nearest;
     const Words out = sampleAll(gpu, texture, sampler, samples);
+    // Apple GPUs only have 64 steps between two mips
+    const bool apple = std::strncmp(gpu.caps().adapterName, "Apple", 5) == 0;
+    const float step = apple ? 1.0f / 64 : kFilterStep;
     for (size_t i = 0; i < kCount * 4; ++i) {
         const Sample& sample = samples[i / 4];
         const float level = std::min(std::max(sample.mip, 0.0f), kMips - 1.0f);
@@ -155,7 +159,7 @@ void mipBlend(Gpu& gpu, Check& check) {
         const auto a = static_cast<float>(lower == 0 && marked ? first ^ 128 : first);
         const float b = colors[lower + 1][i % 4];
         check.close("mip", i / 4, asFloat(out[i]), (a * (1 - blend) + b * blend) / 255.0f,
-                    {0, kFilterStep + 0.002f});
+                    {0, step + 0.002f});
     }
 }
 
