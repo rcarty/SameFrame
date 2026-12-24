@@ -1,4 +1,6 @@
 cmake_minimum_required(VERSION 3.25)
+# the first with Metal 4
+set(CMAKE_OSX_DEPLOYMENT_TARGET 26.0 CACHE STRING "oldest macOS to run on")
 project(sameframe LANGUAGES C CXX)
 if(APPLE)
   enable_language(OBJCXX)
@@ -32,6 +34,9 @@ if(WIN32)
 endif()
 if(SAMEFRAME_WEBGPU)
   list(APPEND SAMEFRAME_BACKENDS webgpu)
+endif()
+if(APPLE)
+  list(APPEND SAMEFRAME_BACKENDS metal)
 endif()
 if(SAMEFRAME_OPENGL)
   list(APPEND SAMEFRAME_BACKENDS opengl)
@@ -129,6 +134,18 @@ if(SAMEFRAME_WEBGPU)
     src/webgpu/webgpu_surface.cpp)
   target_compile_definitions(sameframe_rhi PRIVATE SAMEFRAME_WEBGPU)
   target_link_libraries(sameframe_rhi PRIVATE dawn::webgpu_dawn)
+endif()
+if(APPLE)
+  set(metal_sources
+    src/metal/metal_commands.mm
+    src/metal/metal_convert.mm
+    src/metal/metal_device.mm
+    src/metal/metal_resources.mm
+    src/metal/metal_surface.mm)
+  target_sources(sameframe_rhi PRIVATE ${metal_sources} src/metal/metal_internal.h)
+  set_source_files_properties(${metal_sources} PROPERTIES COMPILE_OPTIONS -fobjc-arc)
+  target_compile_definitions(sameframe_rhi PRIVATE SAMEFRAME_METAL)
+  target_link_libraries(sameframe_rhi PRIVATE "-framework Foundation" "-framework Metal" "-framework QuartzCore")
 endif()
 if(SAMEFRAME_OPENGL)
   add_library(glad STATIC third_party/glad/src/gl.c)
@@ -542,6 +559,11 @@ foreach(backend IN LISTS SAMEFRAME_BACKENDS)
     COMMAND strict_test "${CMAKE_SOURCE_DIR}/tests/strict" --broken ${backend})
   set_tests_properties(strict_${backend} strict_broken_${backend} PROPERTIES SKIP_RETURN_CODE 77)
 endforeach()
+if(APPLE)
+  # Metal's own checks, which stop the test when something's wrong
+  set_tests_properties(rhi_metal gpu_sort_metal triangle_metal ui_metal bindless_metal
+    ray_query_metal strict_metal strict_broken_metal PROPERTIES ENVIRONMENT MTL_DEBUG_LAYER=1)
+endif()
 
 add_executable(access_tracker_test tests/access_tracker_test.cpp)
 target_include_directories(access_tracker_test PRIVATE src)

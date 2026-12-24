@@ -17,8 +17,8 @@ struct BackendInfo {
 
 // same order as sf::Backend
 constexpr BackendInfo kBackends[] = {
-    {"Vulkan", "vulkan", ".spv"},    {"D3D12", "d3d12", ".dxil"},  {"WebGPU", "webgpu", ".wgsl"},
-    {"Metal", "metal", ".metallib"}, {"OpenGL", "opengl", ".spv"},
+    {"Vulkan", "vulkan", ".spv"}, {"D3D12", "d3d12", ".dxil"},  {"WebGPU", "webgpu", ".wgsl"},
+    {"Metal", "metal", ".metal"}, {"OpenGL", "opengl", ".spv"},
 };
 
 const BackendInfo& info(sf::Backend backend) { return kBackends[static_cast<size_t>(backend)]; }

@@ -122,7 +122,10 @@ bool testIndices(sf::Device& device, Log& log) {
         device.endFrame();
     }
     const Image late = makeImage(device, 1, sf::TextureUsage::Sampled);
-    ok = check(device.bindlessIndex(late.view, false).value == index, "never reused") && ok;
+    // Metal picks its own
+    const bool isMetal = device.caps().backend == sf::Backend::Metal;
+    ok = check(isMetal || device.bindlessIndex(late.view, false).value == index, "never reused") &&
+         ok;
     for (const Image& item : {other, early, late}) destroyImage(device, item);
     return ok;
 }

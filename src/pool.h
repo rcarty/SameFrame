@@ -48,6 +48,7 @@ public:
         if (!value) return false;
         *removed = *value;
         slots_[handle.index].generation.store(0, std::memory_order_release);
+        *value = T{};  // Metal objects live as long as something holds them
         free_.push_back(handle.index);
         return true;
     }

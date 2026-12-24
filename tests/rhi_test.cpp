@@ -79,9 +79,11 @@ struct Compute {
 
 Compute makeCompute(Test& test) {
     Compute compute;
+    const bool isMetal = test.device->caps().backend == sf::Backend::Metal;
     sf::BindGroupLayoutEntry entries[3];
     for (uint32_t i = 0; i < 3; ++i) {
         entries[i].slot = i;
+        entries[i].nativeSlot = isMetal ? i : 0;
         entries[i].stages = sf::ShaderStage::Compute;
         entries[i].structStride = 4;
     }
@@ -90,7 +92,7 @@ Compute makeCompute(Test& test) {
     entries[2].type = sf::BindingType::StorageBufferReadWrite;
     sf::BindGroupLayoutDesc layout;
     layout.name = "compute";
-    layout.nativeSpace = 1;
+    layout.nativeSpace = isMetal ? 0 : 1;
     layout.entries = entries;
     check(test, test.device->createBindGroupLayout(layout, &compute.layout) == sf::Result::Ok,
           "compute layout");
@@ -104,6 +106,7 @@ Compute makeCompute(Test& test) {
     desc.shader.entryPoint = "computeMain";
     desc.layout.groups = groups;
     desc.layout.pushConstantBytes = 4;
+    desc.layout.pushConstantNativeSlot = isMetal ? 1 : 0;
     desc.workgroupSize[0] = 64;
     check(test, test.device->createComputePipeline(desc, &compute.pipeline) == sf::Result::Ok,
           "compute pipeline");
@@ -363,6 +366,7 @@ DrawGroup makeDrawGroup(Test& test, const Target& image) {
     layoutEntries[0].type = sf::BindingType::SampledTexture;
     layoutEntries[0].stages = sf::ShaderStage::Fragment;
     layoutEntries[1].slot = 1;
+    layoutEntries[1].nativeSlot = device.caps().backend == sf::Backend::Metal ? 1 : 0;
     layoutEntries[1].type = sf::BindingType::Sampler;
     layoutEntries[1].stages = sf::ShaderStage::Fragment;
     sf::BindGroupLayoutDesc layoutDesc;

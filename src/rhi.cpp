@@ -12,6 +12,9 @@
 #if defined(SAMEFRAME_WEBGPU)
 #include "webgpu/webgpu_backend.h"
 #endif
+#if defined(SAMEFRAME_METAL)
+#include "metal/metal_backend.h"
+#endif
 #if defined(SAMEFRAME_OPENGL)
 #include "opengl/opengl_backend.h"
 #endif
@@ -29,6 +32,9 @@ constexpr Backend kBackends[] = {
 #endif
 #if defined(SAMEFRAME_WEBGPU)
     Backend::WebGPU,
+#endif
+#if defined(SAMEFRAME_METAL)
+    Backend::Metal,
 #endif
 #if defined(SAMEFRAME_OPENGL)
     Backend::OpenGL,
@@ -50,6 +56,11 @@ void createBackendDevice(const DeviceDesc& desc, DeviceFn fn, void* user) {
 #if defined(SAMEFRAME_WEBGPU)
         case Backend::WebGPU:
             createWebgpuDevice(desc, fn, user);
+            return;
+#endif
+#if defined(SAMEFRAME_METAL)
+        case Backend::Metal:
+            createMetalDevice(desc, fn, user);
             return;
 #endif
 #if defined(SAMEFRAME_OPENGL)
@@ -106,6 +117,11 @@ void destroyDevice(Device* device) {
 #if defined(SAMEFRAME_WEBGPU)
         case Backend::WebGPU:
             destroyWebgpuDevice(device);
+            break;
+#endif
+#if defined(SAMEFRAME_METAL)
+        case Backend::Metal:
+            destroyMetalDevice(device);
             break;
 #endif
 #if defined(SAMEFRAME_OPENGL)

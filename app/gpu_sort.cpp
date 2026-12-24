@@ -37,13 +37,15 @@ sf::Result createLayout(sf::Device& device, const ShaderInfo& shader,
     sf::BindGroupLayoutEntry entries[1 + kMaxBuffers];
     entries[0].type = sf::BindingType::UniformBufferDynamic;
     entries[0].stages = sf::ShaderStage::Compute;
-    // D3D12 numbers read and write buffers separately
+    // D3D12 numbers read and write buffers separately, and Metal counts everything together
+    const bool isMetal = device.caps().backend == sf::Backend::Metal;
     uint32_t nextRead = 0;
     uint32_t nextWrite = 0;
     for (uint32_t i = 0; i < shader.bufferCount; ++i) {
         sf::BindGroupLayoutEntry& entry = entries[i + 1];
         entry.slot = i + 1;
         entry.nativeSlot = shader.writes[i] ? nextWrite++ : nextRead++;
+        if (isMetal) entry.nativeSlot = entry.slot;
         entry.type = shader.writes[i] ? sf::BindingType::StorageBufferReadWrite
                                       : sf::BindingType::StorageBufferRead;
         entry.stages = sf::ShaderStage::Compute;
