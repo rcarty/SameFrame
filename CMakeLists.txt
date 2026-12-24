@@ -193,7 +193,10 @@ add_library(sameframe_shader STATIC
 if(EMSCRIPTEN)
   target_sources(sameframe_shader PRIVATE src/shader/shader_compiler_web.cpp)
 else()
-  target_sources(sameframe_shader PRIVATE src/shader/shader_compiler.cpp)
+  target_sources(sameframe_shader PRIVATE
+    src/shader/shader_compiler.cpp
+    src/shader/shader_text.cpp
+    src/shader/shader_text.h)
   target_link_libraries(sameframe_shader PRIVATE slang::slang)
 endif()
 target_link_libraries(sameframe_shader PUBLIC sameframe_rhi)

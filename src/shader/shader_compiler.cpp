@@ -10,6 +10,8 @@
 #include <iterator>
 #include <utility>
 
+#include "shader/shader_text.h"
+
 namespace sameframe {
 
 namespace {
@@ -33,7 +35,7 @@ Target targetFor(Backend backend) {
         case Backend::WebGPU:
             return {SLANG_WGSL, ""};
         case Backend::Metal:
-            return {SLANG_METAL_LIB, ""};
+            return {SLANG_METAL, ""};
     }
     return {};
 }
@@ -64,12 +66,8 @@ std::string folderOf(const std::string& file) {
 }
 
 void makeWriteOnly(std::vector<uint8_t>* wgsl) {
-    const std::string from = "<rgba32float, read_write>";
-    const std::string to = "<rgba32float, write>";
     std::string text(wgsl->begin(), wgsl->end());
-    for (size_t at = text.find(from); at != std::string::npos; at = text.find(from, at)) {
-        text.replace(at, from.size(), to);
-    }
+    replaceAll(&text, "<rgba32float, read_write>", "<rgba32float, write>");
     wgsl->assign(text.begin(), text.end());
 }
 
@@ -81,6 +79,59 @@ void append(std::string* messages, slang::IBlob* blob) {
 bool fail(std::string* messages, const char* name, const char* problem) {
     *messages += std::string(name ? name : "?") + ": " + problem + "\n";
     return false;
+}
+
+struct MetalSize {
+    uint32_t bytes = 0;
+    uint32_t alignment = 1;
+};
+
+uint32_t alignTo(uint32_t size, uint32_t alignment) {
+    return (size + alignment - 1) / alignment * alignment;
+}
+
+// how fixMetal() lays out constant buffers
+MetalSize metalSize(slang::TypeLayoutReflection* type) {
+    const MetalSize known = {static_cast<uint32_t>(type->getSize()),
+                             static_cast<uint32_t>(std::max(type->getAlignment(), 1))};
+    switch (type->getKind()) {
+        case Kind::Scalar:
+            return {std::max(known.bytes, 4u), std::max(known.alignment, 4u)};
+        case Kind::Vector:
+            if (type->getColumnCount() != 3) return known;
+            return {known.bytes / 4 * 3, known.alignment};
+        case Kind::Matrix:
+        case Kind::Array:
+            return known;
+        case Kind::Struct:
+            break;
+        default:  // bindless handles
+            return {8, 8};
+    }
+    MetalSize total;
+    for (unsigned i = 0; i < type->getFieldCount(); ++i) {
+        const MetalSize field = metalSize(type->getFieldByIndex(i)->getTypeLayout());
+        total.bytes = alignTo(total.bytes, field.alignment) + field.bytes;
+        total.alignment = std::max(total.alignment, field.alignment);
+    }
+    total.bytes = alignTo(total.bytes, total.alignment);
+    return total;
+}
+
+bool holdsHandle(slang::TypeLayoutReflection* type) {
+    const Kind kind = type->getKind();
+    if (kind == Kind::Resource || kind == Kind::SamplerState) return true;
+    if (kind == Kind::Array) return holdsHandle(type->getElementTypeLayout());
+    if (kind != Kind::Struct) return false;
+    for (unsigned i = 0; i < type->getFieldCount(); ++i) {
+        if (holdsHandle(type->getFieldByIndex(i)->getTypeLayout())) return true;
+    }
+    return false;
+}
+
+uint32_t uniformBytes(slang::TypeLayoutReflection* type, Backend backend) {
+    if (backend == Backend::Metal) return metalSize(type).bytes;
+    return static_cast<uint32_t>(type->getSize());
 }
 
 bool readParam(slang::VariableLayoutReflection* field, ShaderParam* out) {
@@ -130,18 +181,24 @@ bool readParam(slang::VariableLayoutReflection* field, ShaderParam* out) {
     return true;
 }
 
-bool readParams(slang::VariableLayoutReflection* buffer, ShaderProgram* out,
+bool readParams(slang::VariableLayoutReflection* buffer, Backend backend, ShaderProgram* out,
                 std::string* messages) {
     slang::TypeLayoutReflection* type = buffer->getTypeLayout()->getElementTypeLayout();
     if (type->getKind() != Kind::Struct) return fail(messages, buffer->getName(), "not a struct");
     // D3D12 leaves off the padding at the end
-    out->paramsBytes = (static_cast<uint32_t>(type->getSize()) + 15) / 16 * 16;
+    out->paramsBytes = alignTo(uniformBytes(type, backend), 16);
+    uint32_t metalEnd = 0;
     for (unsigned i = 0; i < type->getFieldCount(); ++i) {
         slang::VariableLayoutReflection* field = type->getFieldByIndex(i);
         ShaderParam param;
         if (!out->params.empty()) param.group = out->params.back().group;
         if (!readParam(field, &param)) {
             return fail(messages, field->getName(), "params can only be 32-bit values and vectors");
+        }
+        if (backend == Backend::Metal) {
+            const MetalSize size = metalSize(field->getTypeLayout());
+            param.offset = alignTo(metalEnd, size.alignment);
+            metalEnd = param.offset + size.bytes;
         }
         out->params.push_back(std::move(param));
     }
@@ -269,22 +326,36 @@ bool findFiles(const std::string& folder, ShaderProgram* out, std::string* messa
     return true;
 }
 
-bool readGroup(slang::VariableLayoutReflection* block, ShaderStage stages, ShaderProgram* out,
-               std::string* messages) {
+bool readGroup(slang::VariableLayoutReflection* block, Backend backend, ShaderStage stages,
+               ShaderProgram* out, std::string* messages) {
+    const bool isMetal = backend == Backend::Metal;
     ShaderGroup group;
     group.name = block->getName();
-    group.nativeSpace = static_cast<uint32_t>(block->getOffset(Category::SubElementRegisterSpace));
+    group.nativeSpace =
+        isMetal ? block->getBindingIndex()
+                : static_cast<uint32_t>(block->getOffset(Category::SubElementRegisterSpace));
     slang::TypeLayoutReflection* type = block->getTypeLayout()->getElementTypeLayout();
     if (type->getKind() != Kind::Struct) return fail(messages, block->getName(), "not a struct");
     for (unsigned i = 0; i < type->getFieldCount(); ++i) {
         slang::VariableLayoutReflection* field = type->getFieldByIndex(i);
         BindGroupLayoutEntry entry;
-        if (field->getCategoryCount() != 1 || !readResource(field, &entry)) {
+        if ((!isMetal && field->getCategoryCount() != 1) || !readResource(field, &entry)) {
             return fail(messages, field->getName(), "this kind of binding isn't supported yet");
         }
-        const Category category = field->getCategoryByIndex(0);
-        entry.nativeSlot = static_cast<uint32_t>(field->getOffset(category));
-        entry.slot = category == Category::DescriptorTableSlot ? entry.nativeSlot : i;
+        entry.slot = i;
+        entry.nativeSlot = i;
+        if (isMetal) {
+            // these are the fields of a struct, where each takes 8 bytes
+            slang::TypeLayoutReflection* element = field->getTypeLayout()->getElementTypeLayout();
+            if (element && holdsHandle(element)) {
+                out->bindless = true;
+                if (entry.structStride > 0) entry.structStride = metalSize(element).bytes;
+            }
+        } else {
+            const Category category = field->getCategoryByIndex(0);
+            entry.nativeSlot = static_cast<uint32_t>(field->getOffset(category));
+            if (category == Category::DescriptorTableSlot) entry.slot = entry.nativeSlot;
+        }
         entry.stages = stages;
         // WebGPU won't show writable storage to a vertex shader
         if (entry.type == BindingType::StorageBufferReadWrite ||
@@ -295,13 +366,13 @@ bool readGroup(slang::VariableLayoutReflection* block, ShaderStage stages, Shade
         ShaderBinding binding;
         binding.name = field->getName();
         if (entry.type == BindingType::UniformBufferDynamic) {
-            binding.bytes =
-                static_cast<uint32_t>(field->getTypeLayout()->getElementTypeLayout()->getSize());
+            binding.bytes = uniformBytes(field->getTypeLayout()->getElementTypeLayout(), backend);
         }
         readAttributes(field->getVariable(), &binding);
         group.bindings.push_back(std::move(binding));
         if (std::strcmp(field->getName(), "params") == 0 &&
-            entry.type == BindingType::UniformBufferDynamic && !readParams(field, out, messages)) {
+            entry.type == BindingType::UniformBufferDynamic &&
+            !readParams(field, backend, out, messages)) {
             return false;
         }
     }
@@ -343,14 +414,20 @@ bool readLayout(slang::ProgramLayout* layout, Backend backend, ShaderProgram* ou
         slang::VariableLayoutReflection* parameter = layout->getParameterByIndex(i);
         slang::TypeLayoutReflection* type = parameter->getTypeLayout();
         if (type->getKind() == Kind::ParameterBlock) {
-            if (!readGroup(parameter, stages, out, messages)) return false;
+            if (!readGroup(parameter, backend, stages, out, messages)) return false;
         } else if (type->getKind() == Kind::ConstantBuffer) {
             if (backend == Backend::WebGPU && holdsArray(type->getElementTypeLayout()->getType())) {
                 return fail(messages, parameter->getName(),
                             "WebGPU push constants can't hold matrices or arrays, use PushMatrix");
             }
-            out->pushConstantBytes = static_cast<uint32_t>(type->getElementTypeLayout()->getSize());
-            out->pushConstantNativeSlot = parameter->getBindingIndex();
+            out->pushConstantBytes = uniformBytes(type->getElementTypeLayout(), backend);
+            if (backend == Backend::Metal && holdsHandle(type->getElementTypeLayout())) {
+                out->bindless = true;
+            }
+            out->pushConstantNativeSlot =
+                backend == Backend::Metal
+                    ? static_cast<uint32_t>(parameter->getOffset(Category::ConstantBuffer))
+                    : parameter->getBindingIndex();
         } else {
             return fail(messages, parameter->getName(), "put this in a ParameterBlock");
         }
@@ -409,14 +486,17 @@ bool ShaderCompiler::compile(Backend backend, const char* name, ShaderProgram* o
     // a file of your own finds the files next to it first
     const std::string folder = isFile(name) ? folderOf(name) : impl_->directory;
     const char* const paths[] = {folder.c_str(), impl_->directory.c_str()};
-    // Slang adds what a shader needs to the profile, and doesn't have to say so
-    slang::CompilerOptionEntry quiet;
-    quiet.name = slang::CompilerOptionName::DisableWarning;
-    quiet.value.kind = slang::CompilerOptionValueKind::String;
-    quiet.value.stringValue0 = "41012";
+    // Slang adds what a shader needs to the profile, and has no "precise" for Metal
+    slang::CompilerOptionEntry quiet[2];
+    for (slang::CompilerOptionEntry& entry : quiet) {
+        entry.name = slang::CompilerOptionName::DisableWarning;
+        entry.value.kind = slang::CompilerOptionValueKind::String;
+    }
+    quiet[0].value.stringValue0 = "41012";
+    quiet[1].value.stringValue0 = "56005";
     slang::SessionDesc desc;
-    desc.compilerOptionEntries = &quiet;
-    desc.compilerOptionEntryCount = 1;
+    desc.compilerOptionEntries = quiet;
+    desc.compilerOptionEntryCount = 2;
     desc.targets = &target;
     desc.targetCount = 1;
     desc.defaultMatrixLayoutMode = SLANG_MATRIX_LAYOUT_COLUMN_MAJOR;
@@ -425,10 +505,13 @@ bool ShaderCompiler::compile(Backend backend, const char* name, ShaderProgram* o
     // what the API has, though some GPUs don't
     const bool isBasic = backend == Backend::WebGPU || backend == Backend::OpenGL;
     const char* const hasExtras = isBasic ? "0" : "1";
+    // Metal only has plain ddx(), which is the fine one on Apple's GPUs
     const slang::PreprocessorMacroDesc macros[] = {{"BINDLESS", hasExtras},
-                                                   {"RAY_QUERY", hasExtras}};
+                                                   {"RAY_QUERY", hasExtras},
+                                                   {"ddx_fine", "ddx"},
+                                                   {"ddy_fine", "ddy"}};
     desc.preprocessorMacros = macros;
-    desc.preprocessorMacroCount = std::size(macros);
+    desc.preprocessorMacroCount = backend == Backend::Metal ? 4 : 2;
 
     // a new session each time, because a session never rereads a file
     Slang::ComPtr<slang::ISession> session;
@@ -481,7 +564,11 @@ bool ShaderCompiler::compile(Backend backend, const char* name, ShaderProgram* o
         const auto* bytes = static_cast<const uint8_t*>(code->getBufferPointer());
         program.entryPoints[i].code.assign(bytes, bytes + code->getBufferSize());
         if (backend == Backend::WebGPU) makeWriteOnly(&program.entryPoints[i].code);
-        program.bindless = program.bindless || usesBindless(linked, static_cast<SlangInt>(i));
+        if (backend == Backend::Metal) fixMetal(&program.entryPoints[i].code);
+        // in Metal a handle is just an address, and Slang says that every shader uses them
+        if (backend != Backend::Metal) {
+            program.bindless = program.bindless || usesBindless(linked, static_cast<SlangInt>(i));
+        }
     }
     if (program.bindless && isBasic) {
         return fail(messages, name,
