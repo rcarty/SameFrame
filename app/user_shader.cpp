@@ -464,7 +464,9 @@ void UserShader::clearScratch(sf::CommandList& cmd) {
         for (const Resource& item : group) {
             if (item.kind != Kind::Scratch) continue;
             constexpr uint64_t kGroupBytes = uint64_t{kClearThreads} * kClearBytes;
+            const auto count = static_cast<uint32_t>((item.bytes + kClearBytes - 1) / kClearBytes);
             cmd.setBindGroup(0, item.clearGroup);
+            cmd.setPushConstants(&count, sizeof(count));
             cmd.dispatch(static_cast<uint32_t>((item.bytes + kGroupBytes - 1) / kGroupBytes), 1, 1);
         }
     }
