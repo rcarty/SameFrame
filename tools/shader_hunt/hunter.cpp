@@ -97,14 +97,13 @@ public:
         fs::remove(stopFile, error);
         started_ = SDL_GetTicks();
         saved_ = started_;
-        const uint64_t firstSeed = nextSeed_;
+        if (options_.count != 0) endSeed_ = nextSeed_ + options_.count;
         bool working = true;
         while (working) {
             const uint64_t now = SDL_GetTicks();
             const bool late =
                 options_.minutes != 0 && now - started_ > uint64_t{options_.minutes} * 60000;
             stopping_ = stopping_ || stopAsked || late || fs::exists(stopFile, error);
-            enough_ = options_.count != 0 && nextSeed_ - firstSeed >= options_.count;
             working = step();
             if (broken_) break;
             if (now - saved_ > kSaveEvery) save();
@@ -139,7 +138,7 @@ private:
         if (!waiting_.empty()) {
             slot.task = std::move(waiting_.front());
             waiting_.pop_front();
-        } else if (!stopping_ && !enough_) {
+        } else if (!stopping_ && nextSeed_ < endSeed_) {
             slot.task = newTask(nextSeed_++);
         } else {
             return;
@@ -426,13 +425,13 @@ private:
     std::vector<std::pair<uint64_t, std::string>> unfinished_;
     std::set<size_t> shapes_;  // of the shaders that were kept
     uint64_t nextSeed_ = 0;
+    uint64_t endSeed_ = UINT64_MAX;
     uint64_t tested_ = 0;
     uint64_t unsteady_ = 0;
     uint64_t started_ = 0;
     uint64_t saved_ = 0;
     double secondsBefore_ = 0.0;
     bool stopping_ = false;
-    bool enough_ = false;
     bool broken_ = false;
 };
 
