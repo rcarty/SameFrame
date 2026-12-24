@@ -54,7 +54,8 @@ else
         export SDKROOT
     fi
     # some backends only build on one platform, and SAMEFRAME_LINT picks which files to lint
-    git ls-files "${SAMEFRAME_LINT:-*.cpp}" ':!third_party' | while read -r file; do
+    if [ -n "${SAMEFRAME_LINT:-}" ]; then set -- "$SAMEFRAME_LINT"; else set -- '*.cpp' '*.mm'; fi
+    git ls-files "$@" ':!third_party' | while read -r file; do
         grep -q "/$file\"" build/debug/compile_commands.json && printf '%s\0' "$file"
     done | xargs -0 -P 8 -n 1 clang-tidy -p build/debug --quiet ||
         fail "clang-tidy found problems"
