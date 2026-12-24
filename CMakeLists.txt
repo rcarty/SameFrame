@@ -258,6 +258,8 @@ add_library(sameframe_demos STATIC
   app/gpu_driven_scene.h
   app/gpu_sort.cpp
   app/gpu_sort.h
+  app/gpu_texture.cpp
+  app/gpu_texture.h
   app/gpu_timer.cpp
   app/gpu_timer.h
   app/gpu_upload.cpp

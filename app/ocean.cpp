@@ -53,15 +53,6 @@ float readFloat(const std::vector<uint8_t>& params, uint32_t offset) {
     return value;
 }
 
-bool findFloat(const sf::ShaderProgram& program, const char* name, uint32_t* offset) {
-    for (const sf::ShaderParam& param : program.params) {
-        if (param.name != name || param.type != sf::ParamType::Float) continue;
-        *offset = param.offset;
-        return true;
-    }
-    return false;
-}
-
 // covers what the camera can see of the sea, and a bit more, as waves lean in from the sides
 void aimFan(const sf::Camera& camera, float aspect, View* out) {
     constexpr float kSpare = 15.0f;
@@ -204,20 +195,6 @@ void Ocean::startCamera(sf::OrbitController& orbit, sf::Camera& camera) const {
     orbit.focus(camera, sf::vec3(0.0f, 2.0f, 0.0f), 60.0f);
 }
 
-sf::Result Ocean::createTexture(sf::Device& device, const sf::TextureDesc& desc, Texture* out) {
-    const sf::Result result = device.createTexture(desc, &out->texture);
-    if (result != sf::Result::Ok) return result;
-    sf::TextureViewDesc view;
-    view.texture = out->texture;
-    return device.createTextureView(view, &out->view);
-}
-
-void Ocean::destroy(sf::Device& device, Texture& texture) {
-    device.destroy(texture.view);
-    device.destroy(texture.texture);
-    texture = {};
-}
-
 sf::Result Ocean::init(sf::Device& device) {
     sf::Result result = waves_.init(device);
     if (result == sf::Result::Ok) result = createNoise(device);
@@ -277,14 +254,9 @@ sf::Result Ocean::createFan(sf::Device& device) {
             for (const uint32_t index : {a, b, a + 1, a + 1, b, b + 1}) indices.push_back(index);
         }
     }
-    sf::BufferDesc desc;
-    desc.name = "ocean indices";
-    desc.size = indices.size() * sizeof(uint32_t);
-    desc.usage = sf::BufferUsage::Index | sf::BufferUsage::CopyDst;
-    sf::Result result = device.createBuffer(desc, &indices_);
-    if (result != sf::Result::Ok) return result;
     GpuUpload upload(device);
-    result = upload.buffer(indices_, indices.data(), desc.size, sf::Access::IndexRead);
+    const sf::Result result = upload.create("ocean indices", indices, sf::BufferUsage::Index,
+                                            sf::Access::IndexRead, &indices_);
     return result == sf::Result::Ok ? upload.finish() : result;
 }
 
@@ -328,8 +300,8 @@ sf::Result Ocean::createSky(sf::Device& device, const sf::ShaderProgram& program
 
 sf::Result Ocean::createDrawing(sf::Device& device, const sf::ShaderProgram& program,
                                 sf::Format format, Pipelines* out) const {
-    if (!findFloat(program, "sunTurn", &out->sunTurnOffset) ||
-        !findFloat(program, "sunHeight", &out->sunHeightOffset)) {
+    if (!findParam(program, "sunTurn", sf::ParamType::Float, &out->sunTurnOffset) ||
+        !findParam(program, "sunHeight", sf::ParamType::Float, &out->sunHeightOffset)) {
         return sf::Result::InvalidArgument;
     }
     out->encodeSrgb = format != sf::Format::RGBA8UnormSrgb && format != sf::Format::BGRA8UnormSrgb;
@@ -386,8 +358,8 @@ void Ocean::destroy(sf::Device& device, Pipelines& pipelines) {
 sf::Result Ocean::resize(sf::Device& device, uint32_t width, uint32_t height) {
     width_ = width;
     height_ = height;
-    destroy(device, color_);
-    destroy(device, depth_);
+    ::destroy(device, color_);
+    ::destroy(device, depth_);
     sf::TextureDesc desc;
     desc.name = "ocean colour";
     desc.format = format_;
@@ -403,7 +375,7 @@ sf::Result Ocean::resize(sf::Device& device, uint32_t width, uint32_t height) {
 
 void Ocean::shutdown(sf::Device& device) {
     destroy(device, pipelines_);
-    for (Texture* texture : {&noise_, &sky_, &color_, &depth_}) destroy(device, *texture);
+    for (GpuTexture* texture : {&noise_, &sky_, &color_, &depth_}) ::destroy(device, *texture);
     device.destroy(light_);
     device.destroy(indices_);
     device.destroy(wrapped_);
@@ -415,9 +387,8 @@ void Ocean::shutdown(sf::Device& device) {
 void Ocean::updateSky(sf::CommandList& cmd, const DemoTarget& target) {
     const std::vector<uint8_t>& values = target.params[DrawSky];
     if (values == skyParams_) return;
-    const sf::TransientAlloc params = cmd.allocTransient(values.size());
-    if (!params.cpu) return;
-    std::memcpy(params.cpu, values.data(), values.size());
+    uint32_t offset = 0;
+    if (!copyForFrame(cmd, values.data(), values.size(), &offset)) return;
     skyParams_ = values;
     sf::BufferBarrier light[] = {{light_, sf::Access::None, sf::Access::ComputeWrite}};
     sf::TextureBarrier picture[1];
@@ -427,7 +398,6 @@ void Ocean::updateSky(sf::CommandList& cmd, const DemoTarget& target) {
     sf::ComputePassDesc pass;
     pass.name = "ocean sky";
     pass.timestamps = target.timer->pass(pass.name);
-    const auto offset = static_cast<uint32_t>(params.offset);
     cmd.beginComputePass(pass);
     cmd.setPipeline(pipelines_.drawSky);
     cmd.setBindGroup(0, pipelines_.skyGroup, {&offset, 1});
@@ -467,10 +437,9 @@ void Ocean::record(sf::CommandList& cmd, const DemoFrame& frame, const DemoTarge
     aimFan(camera, aspect, &view);
     view.pixelAngle = 2.0f * up / static_cast<float>(target.height);
     view.encodeSrgb = pipelines_.encodeSrgb ? 1 : 0;
-    const sf::TransientAlloc params = cmd.allocTransient(values.size());
-    const sf::TransientAlloc constants = cmd.allocTransient(sizeof(view));
-    if (params.cpu) std::memcpy(params.cpu, values.data(), values.size());
-    if (constants.cpu) std::memcpy(constants.cpu, &view, sizeof(view));
+    uint32_t offsets[2] = {};
+    const bool ok = copyForFrame(cmd, values.data(), values.size(), &offsets[0]) &&
+                    copyForFrame(cmd, &view, sizeof(view), &offsets[1]);
 
     sf::TextureBarrier toTarget[3];
     toTarget[0].texture = target.texture;
@@ -491,9 +460,7 @@ void Ocean::record(sf::CommandList& cmd, const DemoFrame& frame, const DemoTarge
     pass.depth.view = depth_.view;
     pass.timestamps = target.timer->pass(pass.name);
     cmd.beginRenderPass(pass);
-    if (params.cpu && constants.cpu) {
-        const uint32_t offsets[] = {static_cast<uint32_t>(params.offset),
-                                    static_cast<uint32_t>(constants.offset)};
+    if (ok) {
         cmd.setPipeline(pipelines_.water);
         cmd.setBindGroup(0, pipelines_.drawGroup, offsets);
         cmd.setIndexBuffer(indices_, 0, sf::IndexType::Uint32);

@@ -7,6 +7,7 @@
 
 #include "demo.h"
 #include "gpu_driven_scene.h"
+#include "gpu_texture.h"
 #include "program_layout.h"
 #include "sameframe/rhi.h"
 
@@ -41,11 +42,6 @@ private:
         uint32_t width = 0;
         uint32_t height = 0;
         uint32_t padding = 0;
-    };
-
-    struct Texture {
-        sameframe::TextureHandle texture;
-        sameframe::TextureViewHandle view;
     };
 
     struct Pipelines {
@@ -119,13 +115,13 @@ private:
     sameframe::BufferHandle drawCounts_;
     std::vector<Readback> readbacks_;
     // one for each material, or one array without bindless
-    std::vector<Texture> textures_;
+    std::vector<GpuTexture> textures_;
     sameframe::SamplerHandle sampler_;
     Pipelines pipelines_;
 
     Level depthSize_;
     std::vector<Level> levels_;
-    Texture depth_;
+    GpuTexture depth_;
     sameframe::BufferHandle pyramid_;
     sameframe::BindGroupHandle cullGroup_;
     sameframe::BindGroupHandle pyramidGroup_;

@@ -5,6 +5,7 @@
 
 #include "demo.h"
 #include "gpu_sort.h"
+#include "gpu_texture.h"
 #include "mpm_scene.h"
 #include "program_layout.h"
 #include "sameframe/rhi.h"
@@ -74,7 +75,6 @@ private:
                                    const sameframe::ShaderProgram& program,
                                    sameframe::Format format, Pipelines* out) const;
     static void destroy(sameframe::Device& device, Pipelines& pipelines);
-    void destroyDepth(sameframe::Device& device);
 
     void dispatch(sameframe::CommandList& cmd, Kernel kernel, uint32_t paramsOffset) const;
     void simulate(sameframe::CommandList& cmd, uint64_t number, const DemoTarget& target);
@@ -98,6 +98,5 @@ private:
     GpuSort sort_;
     SortJob sortJob_;
     Pipelines pipelines_;
-    sameframe::TextureHandle depth_;
-    sameframe::TextureViewHandle depthView_;
+    GpuTexture depth_;
 };

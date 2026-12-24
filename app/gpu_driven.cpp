@@ -98,27 +98,17 @@ sf::Result GpuDriven::init(sf::Device& device) {
 
 sf::Result GpuDriven::uploadScene(sf::Device& device) {
     GpuUpload upload(device);
-    const auto create = [&](const char* name, const auto& items, sf::BufferUsage usage,
-                            sf::Access access, sf::BufferHandle* out) {
-        sf::BufferDesc desc;
-        desc.name = name;
-        desc.size = items.size() * sizeof(items[0]);
-        desc.usage = usage | sf::BufferUsage::CopyDst;
-        const sf::Result result = device.createBuffer(desc, out);
-        return result == sf::Result::Ok ? upload.buffer(*out, items.data(), desc.size, access)
-                                        : result;
-    };
-    sf::Result result = create("ring vertices", scene_->vertices, sf::BufferUsage::Vertex,
-                               sf::Access::VertexRead, &vertices_);
+    sf::Result result = upload.create("ring vertices", scene_->vertices, sf::BufferUsage::Vertex,
+                                      sf::Access::VertexRead, &vertices_);
     if (result != sf::Result::Ok) return result;
-    result = create("ring indices", scene_->indices, sf::BufferUsage::Index, sf::Access::IndexRead,
-                    &indices_);
+    result = upload.create("ring indices", scene_->indices, sf::BufferUsage::Index,
+                           sf::Access::IndexRead, &indices_);
     if (result != sf::Result::Ok) return result;
-    result = create("ring objects", scene_->objects, sf::BufferUsage::Storage,
-                    sf::Access::ComputeRead | sf::Access::GraphicsRead, &objects_);
+    result = upload.create("ring objects", scene_->objects, sf::BufferUsage::Storage,
+                           sf::Access::ComputeRead | sf::Access::GraphicsRead, &objects_);
     if (result != sf::Result::Ok) return result;
-    result = create("ring meshes", scene_->meshes, sf::BufferUsage::Storage,
-                    sf::Access::ComputeRead, &meshes_);
+    result = upload.create("ring meshes", scene_->meshes, sf::BufferUsage::Storage,
+                           sf::Access::ComputeRead, &meshes_);
     return result == sf::Result::Ok ? upload.finish() : result;
 }
 
@@ -169,7 +159,7 @@ sf::Result GpuDriven::createTextures(sf::Device& device) {
     const auto count = static_cast<uint32_t>(scene_->textures.size());
     const uint32_t layers = bindless ? 1 : count;
     textures_.resize(bindless ? count : 1);
-    for (Texture& texture : textures_) {
+    for (GpuTexture& texture : textures_) {
         sf::TextureDesc desc;
         desc.name = "ring colour";
         desc.kind = bindless ? sf::TextureKind::Tex2D : sf::TextureKind::Tex2DArray;
@@ -177,12 +167,7 @@ sf::Result GpuDriven::createTextures(sf::Device& device) {
         desc.size = {kRingTextureSize, kRingTextureSize, layers};
         desc.mipCount = scene_->mipCount;
         desc.usage = sf::TextureUsage::Sampled | sf::TextureUsage::CopyDst;
-        sf::Result result = device.createTexture(desc, &texture.texture);
-        if (result != sf::Result::Ok) return result;
-        sf::TextureViewDesc view;
-        view.texture = texture.texture;
-        view.kind = desc.kind;
-        result = device.createTextureView(view, &texture.view);
+        const sf::Result result = ::createTexture(device, desc, &texture);
         if (result != sf::Result::Ok) return result;
     }
     // no anisotropy, as NVIDIA filters it differently on Vulkan and D3D12
@@ -211,14 +196,9 @@ sf::Result GpuDriven::createMaterials(sf::Device& device) {
         materials[i].color = color.value;
         materials[i].smooth = smooth.value;
     }
-    sf::BufferDesc desc;
-    desc.name = "ring materials";
-    desc.size = materials.size() * sizeof(Material);
-    desc.usage = sf::BufferUsage::Storage | sf::BufferUsage::CopyDst;
-    sf::Result result = device.createBuffer(desc, &materials_);
-    if (result != sf::Result::Ok) return result;
     GpuUpload upload(device);
-    result = upload.buffer(materials_, materials.data(), desc.size, sf::Access::GraphicsRead);
+    const sf::Result result = upload.create("ring materials", materials, sf::BufferUsage::Storage,
+                                            sf::Access::GraphicsRead, &materials_);
     return result == sf::Result::Ok ? upload.finish() : result;
 }
 
@@ -250,10 +230,9 @@ sf::Result GpuDriven::createCulling(sf::Device& device, const sf::ShaderProgram&
                                     Pipelines* out) {
     if (!hasEntries(program, 10) || program.groups[0].entries[2].structStride != sizeof(RingObject))
         return sf::Result::InvalidArgument;
-    const auto freeze = std::find_if(program.params.begin(), program.params.end(),
-                                     [](const auto& param) { return param.name == "freeze"; });
-    if (freeze == program.params.end()) return sf::Result::InvalidArgument;
-    out->freezeOffset = freeze->offset;
+    if (!findParam(program, "freeze", sf::ParamType::Uint, &out->freezeOffset)) {
+        return sf::Result::InvalidArgument;
+    }
     out->cullParamsBytes = program.paramsBytes;
     sf::Result result = out->cullLayout.init(device, program);
     if (result == sf::Result::Ok) {
@@ -299,7 +278,6 @@ sf::Result GpuDriven::createDrawing(sf::Device& device, const sf::ShaderProgram&
     if (result != sf::Result::Ok) return result;
 
     sf::BindGroupEntry entries[6];
-    for (uint32_t i = 0; i < 6; ++i) entries[i].slot = i;
     entries[0].buffer = device.transientBuffer();
     entries[0].size = program.paramsBytes;
     entries[1].buffer = device.transientBuffer();
@@ -308,11 +286,8 @@ sf::Result GpuDriven::createDrawing(sf::Device& device, const sf::ShaderProgram&
     entries[3].buffer = materials_;
     entries[4].texture = textures_[0].view;
     entries[5].sampler = sampler_;
-    sf::BindGroupDesc group;
-    group.name = "ring drawing";
-    group.layout = out->drawLayout.group(0);
-    group.entries = {entries, program.groups[0].entries.size()};
-    result = device.createBindGroup(group, &out->drawGroup);
+    result = createGroup(device, program, out->drawLayout,
+                         {entries, program.groups[0].entries.size()}, &out->drawGroup);
     if (result != sf::Result::Ok) return result;
 
     sf::VertexBufferLayout buffers[2];
@@ -407,16 +382,8 @@ void GpuDriven::destroy(sf::Device& device, Pipelines& pipelines) {
 
 sf::Result GpuDriven::resize(sf::Device& device, uint32_t width, uint32_t height) {
     destroySized(device);
-    sf::TextureDesc depthDesc;
-    depthDesc.name = "ring depth";
-    depthDesc.format = sf::Format::Depth32Float;
-    depthDesc.size = {width, height, 1};
-    depthDesc.usage = sf::TextureUsage::RenderTarget | sf::TextureUsage::Sampled;
-    sf::Result result = device.createTexture(depthDesc, &depth_.texture);
-    if (result != sf::Result::Ok) return result;
-    sf::TextureViewDesc viewDesc;
-    viewDesc.texture = depth_.texture;
-    result = device.createTextureView(viewDesc, &depth_.view);
+    sf::Result result =
+        createDepth(device, "ring depth", width, height, &depth_, sf::TextureUsage::Sampled);
     if (result != sf::Result::Ok) return result;
 
     uint32_t texels = 0;
@@ -443,12 +410,10 @@ void GpuDriven::destroySized(sf::Device& device) {
     device.destroy(cullGroup_);
     device.destroy(pyramidGroup_);
     device.destroy(pyramid_);
-    device.destroy(depth_.view);
-    device.destroy(depth_.texture);
+    ::destroy(device, depth_);
     cullGroup_ = {};
     pyramidGroup_ = {};
     pyramid_ = {};
-    depth_ = {};
     levels_.clear();
 }
 
@@ -462,10 +427,7 @@ void GpuDriven::shutdown(sf::Device& device) {
                                           counts_, instances_, draws_, drawCounts_}) {
         device.destroy(buffer);
     }
-    for (const Texture& texture : textures_) {
-        device.destroy(texture.view);
-        device.destroy(texture.texture);
-    }
+    for (GpuTexture& texture : textures_) ::destroy(device, texture);
     device.destroy(sampler_);
     *this = GpuDriven(objectCount_);
 }
@@ -613,16 +575,12 @@ void GpuDriven::record(sf::CommandList& cmd, const DemoFrame& frame, const DemoT
     readStats();
     const std::vector<uint8_t>& cullParams = target.params[0];
     const std::vector<uint8_t>& drawParams = target.params[2];
-    const sf::TransientAlloc cullMemory = cmd.allocTransient(cullParams.size());
-    const sf::TransientAlloc drawMemory = cmd.allocTransient(drawParams.size());
-    const sf::TransientAlloc frameMemory = cmd.allocTransient(sizeof(FrameConstants));
     sf::TextureBarrier textures[2];
     textures[0].texture = depth_.texture;
     textures[0].after = sf::Access::DepthWrite;
     textures[1].texture = target.texture;
     textures[1].after = sf::Access::ColorTarget;
     cmd.barrier({}, textures);
-    if (!cullMemory.cpu || !drawMemory.cpu || !frameMemory.cpu) return;
 
     FrameConstants constants = {};
     fillCamera(frame.camera, target.width, target.height, &constants);
@@ -639,12 +597,14 @@ void GpuDriven::record(sf::CommandList& cmd, const DemoFrame& frame, const DemoT
         constants.bands[i][0] = std::cos(angle);
         constants.bands[i][1] = std::sin(angle);
     }
-    std::memcpy(frameMemory.cpu, &constants, sizeof(constants));
-    std::memcpy(cullMemory.cpu, cullParams.data(), cullParams.size());
-    std::memcpy(drawMemory.cpu, drawParams.data(), drawParams.size());
-    const auto frameOffset = static_cast<uint32_t>(frameMemory.offset);
-    const uint32_t cullOffsets[] = {static_cast<uint32_t>(cullMemory.offset), frameOffset};
-    const uint32_t drawOffsets[] = {static_cast<uint32_t>(drawMemory.offset), frameOffset};
+    uint32_t cullOffsets[2] = {};
+    uint32_t drawOffsets[2] = {};
+    if (!copyForFrame(cmd, &constants, sizeof(constants), &cullOffsets[1]) ||
+        !copyForFrame(cmd, cullParams.data(), cullParams.size(), &cullOffsets[0]) ||
+        !copyForFrame(cmd, drawParams.data(), drawParams.size(), &drawOffsets[0])) {
+        return;
+    }
+    drawOffsets[1] = cullOffsets[1];
 
     // frozen frames draw the last lists again, so you can fly around and see what was culled
     uint32_t freeze = 0;

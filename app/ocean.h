@@ -4,6 +4,7 @@
 #include <vector>
 
 #include "demo.h"
+#include "gpu_texture.h"
 #include "ocean_waves.h"
 #include "program_layout.h"
 #include "sameframe/rhi.h"
@@ -25,10 +26,6 @@ public:
     const OceanWaves& waves() const { return waves_; }
 
 private:
-    struct Texture {
-        sameframe::TextureHandle texture;
-        sameframe::TextureViewHandle view;
-    };
     struct Pipelines {
         ProgramLayout skyLayout;
         ProgramLayout drawLayout;
@@ -43,9 +40,6 @@ private:
         bool encodeSrgb = false;
     };
 
-    static sameframe::Result createTexture(sameframe::Device& device,
-                                           const sameframe::TextureDesc& desc, Texture* out);
-    static void destroy(sameframe::Device& device, Texture& texture);
     static void destroy(sameframe::Device& device, Pipelines& pipelines);
     sameframe::Result createNoise(sameframe::Device& device);
     sameframe::Result createFan(sameframe::Device& device);
@@ -58,10 +52,10 @@ private:
     void updateSky(sameframe::CommandList& cmd, const DemoTarget& target);
 
     OceanWaves waves_;
-    Texture noise_;
-    Texture sky_;
-    Texture color_;  // several samples a pixel, for smooth edges
-    Texture depth_;
+    GpuTexture noise_;
+    GpuTexture sky_;
+    GpuTexture color_;  // several samples a pixel, for smooth edges
+    GpuTexture depth_;
     sameframe::Format format_ = sameframe::Format::Unknown;
     uint32_t width_ = 0;
     uint32_t height_ = 0;

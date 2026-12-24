@@ -70,14 +70,10 @@ sf::Result RayScene::uploadMeshes(sf::Device& device, const Scene& scene, const 
         out.alpha = material.baseColor[3];
         out.alphaCutoff = material.alphaCutoff;
     }
-    sf::BufferDesc desc;
-    desc.name = "ray meshes";
-    desc.size = meshes.size() * sizeof(RayMesh);
-    desc.usage = sf::BufferUsage::Storage | sf::BufferUsage::CopyDst;
-    const sf::Result result = device.createBuffer(desc, &meshes_);
-    if (result != sf::Result::Ok) return result;
     GpuUpload upload(device);
-    upload.buffer(meshes_, meshes.data(), desc.size, sf::Access::GraphicsRead);
+    const sf::Result result = upload.create("ray meshes", meshes, sf::BufferUsage::Storage,
+                                            sf::Access::GraphicsRead, &meshes_);
+    if (result != sf::Result::Ok) return result;
     return upload.finish();
 }
 

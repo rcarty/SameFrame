@@ -69,6 +69,16 @@ sf::ShaderCode shaderCode(const sf::ShaderProgram& program, const char* name) {
     return codeOf(program.find(name));
 }
 
+bool findParam(const sf::ShaderProgram& program, const char* name, sf::ParamType type,
+               uint32_t* offset) {
+    for (const sf::ShaderParam& param : program.params) {
+        if (param.name != name || param.type != type) continue;
+        *offset = param.offset;
+        return true;
+    }
+    return false;
+}
+
 sf::Result createKernel(sf::Device& device, const sf::ShaderProgram& program,
                         const ProgramLayout& layout, const char* name, sf::PipelineHandle* out) {
     const sf::ShaderEntryPoint* entry = program.find(name);

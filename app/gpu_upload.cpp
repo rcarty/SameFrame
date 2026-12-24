@@ -11,6 +11,13 @@ constexpr uint64_t kChunkBytes = 4u << 20;
 
 }
 
+bool copyForFrame(sf::CommandList& cmd, const void* data, uint64_t size, uint32_t* offset) {
+    const sf::TransientAlloc memory = cmd.allocTransient(size);
+    if (memory.cpu) std::memcpy(memory.cpu, data, size);
+    *offset = static_cast<uint32_t>(memory.offset);
+    return memory.cpu != nullptr;
+}
+
 sf::Result GpuUpload::start() {
     if (cmd_) return sf::Result::Ok;
     const sf::Result result = device_.beginFrame();

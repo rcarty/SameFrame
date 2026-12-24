@@ -1,8 +1,9 @@
 #include "cube.h"
 
 #include <cstdint>
-#include <cstring>
 #include <utility>
+
+#include "gpu_upload.h"
 
 namespace sf = sameframe;
 
@@ -32,8 +33,7 @@ void Cube::destroy(sf::Device& device, Pipeline& pipeline) {
 
 sf::Result Cube::create(sf::Device& device, const sf::ShaderProgram& program, sf::Format format,
                         Pipeline* out) {
-    if (program.groups.size() != 1 || program.paramsBytes == 0 ||
-        program.pushConstantBytes != sizeof(sf::Mat4)) {
+    if (program.paramsBytes == 0 || program.pushConstantBytes != sizeof(sf::Mat4)) {
         return sf::Result::InvalidArgument;
     }
     sf::Result result = out->layout.init(device, program);
@@ -41,11 +41,7 @@ sf::Result Cube::create(sf::Device& device, const sf::ShaderProgram& program, sf
     sf::BindGroupEntry entries[1];
     entries[0].buffer = device.transientBuffer();
     entries[0].size = program.paramsBytes;
-    sf::BindGroupDesc group;
-    group.name = "cube";
-    group.layout = out->layout.group(0);
-    group.entries = entries;
-    result = device.createBindGroup(group, &out->group);
+    result = createGroup(device, program, out->layout, entries, &out->group);
     if (result != sf::Result::Ok) return result;
 
     sf::ColorTargetState targets[1];
@@ -63,39 +59,21 @@ sf::Result Cube::create(sf::Device& device, const sf::ShaderProgram& program, sf
 }
 
 sf::Result Cube::resize(sf::Device& device, uint32_t width, uint32_t height) {
-    destroyDepth(device);
-    sf::TextureDesc desc;
-    desc.name = "cube depth";
-    desc.format = sf::Format::Depth32Float;
-    desc.size = {width, height, 1};
-    desc.usage = sf::TextureUsage::RenderTarget;
-    const sf::Result result = device.createTexture(desc, &depth_);
-    if (result != sf::Result::Ok) return result;
-    sf::TextureViewDesc viewDesc;
-    viewDesc.texture = depth_;
-    return device.createTextureView(viewDesc, &depthView_);
-}
-
-void Cube::destroyDepth(sf::Device& device) {
-    device.destroy(depthView_);
-    device.destroy(depth_);
-    depthView_ = {};
-    depth_ = {};
+    ::destroy(device, depth_);
+    return createDepth(device, "cube depth", width, height, &depth_);
 }
 
 void Cube::shutdown(sf::Device& device) {
-    destroyDepth(device);
+    ::destroy(device, depth_);
     destroy(device, pipeline_);
     pipeline_ = {};
 }
 
 void Cube::record(sf::CommandList& cmd, const DemoFrame& frame, const DemoTarget& target) {
-    const std::vector<uint8_t>& values = target.params[0];
-    const sf::TransientAlloc params = cmd.allocTransient(values.size());
     sf::TextureBarrier toTarget[2];
     toTarget[0].texture = target.texture;
     toTarget[0].after = sf::Access::ColorTarget;
-    toTarget[1].texture = depth_;
+    toTarget[1].texture = depth_.texture;
     toTarget[1].after = sf::Access::DepthWrite;
     cmd.barrier({}, toTarget);
 
@@ -109,7 +87,7 @@ void Cube::record(sf::CommandList& cmd, const DemoFrame& frame, const DemoTarget
     pass.name = "cube";
     pass.colors = colors;
     pass.timestamps = target.timer->pass(pass.name);
-    pass.depth.view = depthView_;
+    pass.depth.view = depth_.view;
     cmd.beginRenderPass(pass);
 
     const float turn =
@@ -118,11 +96,11 @@ void Cube::record(sf::CommandList& cmd, const DemoFrame& frame, const DemoTarget
     const float aspect = static_cast<float>(target.width) / static_cast<float>(target.height);
     const sf::Mat4 clipFromGrid =
         sf::cameraMatrices(frame.camera, aspect).viewProj * sf::toMat4(spin);
-    if (params.cpu) {
-        std::memcpy(params.cpu, values.data(), values.size());
+    const std::vector<uint8_t>& params = target.params[0];
+    uint32_t offset = 0;
+    if (copyForFrame(cmd, params.data(), params.size(), &offset)) {
         cmd.setPipeline(pipeline_.handle);
-        const uint32_t offsets[] = {static_cast<uint32_t>(params.offset)};
-        cmd.setBindGroup(0, pipeline_.group, offsets);
+        cmd.setBindGroup(0, pipeline_.group, {&offset, 1});
         cmd.setPushConstants(&clipFromGrid, sizeof(clipFromGrid));
         sf::DrawArgs args;
         args.vertexCount = 36;

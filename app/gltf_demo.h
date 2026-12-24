@@ -8,6 +8,7 @@
 #include "demo.h"
 #include "environment.h"
 #include "gltf_scene.h"
+#include "gpu_texture.h"
 #include "pipeline_batch.h"
 #include "program_layout.h"
 #include "ray_scene.h"
@@ -37,10 +38,6 @@ private:
     // blended, double sided and mirrored, one bit each
     static constexpr size_t kVariants = 8;
 
-    struct Texture {
-        sameframe::TextureHandle texture;
-        sameframe::TextureViewHandle view;
-    };
     enum class DrawKind { Shadow, Depth, Mapped, Traced };
     // one shader file, with a bind group for each material
     struct Pipelines {
@@ -73,7 +70,7 @@ private:
     void prepareDraws();
     bool startInside(sameframe::OrbitController& orbit, sameframe::Camera& camera) const;
     sameframe::Result createTexture(sameframe::Device& device, const char* name, uint32_t width,
-                                    uint32_t height, uint32_t mipCount, bool srgb, Texture* out);
+                                    uint32_t height, uint32_t mipCount, bool srgb, GpuTexture* out);
     sameframe::Result createShadowMap(sameframe::Device& device);
     sameframe::Result uploadMeshes(sameframe::Device& device);
     sameframe::Result uploadMaterials(sameframe::Device& device);
@@ -87,7 +84,6 @@ private:
     sameframe::Result createMaterialGroups(sameframe::Device& device, bool forShadow,
                                            Pipelines* out) const;
     static void destroy(sameframe::Device& device, Programs& programs);
-    void destroyDepth(sameframe::Device& device);
     void recordShadows(sameframe::CommandList& cmd, const std::array<Cascade, kCascades>& cascades,
                        GpuTimer& timer);
     void recordDepth(sameframe::CommandList& cmd, GpuTimer& timer,
@@ -102,16 +98,16 @@ private:
     sameframe::BufferHandle vertices_;
     sameframe::BufferHandle indices_;
     sameframe::BufferHandle materials_;
-    std::vector<Texture> textures_;  // the last is plain white
+    std::vector<GpuTexture> textures_;  // the last is plain white
     std::vector<sameframe::SamplerHandle> samplers_;
     Programs programs_;
     bool hasRays_ = false;
     RayScene rayScene_;
     Environment environment_;
-    Texture shadows_;
+    GpuTexture shadows_;
     std::array<sameframe::TextureViewHandle, kCascades> shadowLayers_;
     sameframe::SamplerHandle shadowSampler_;
     bool shadowsDrawn_ = false;
     SceneSphere sphere_;
-    Texture depth_;
+    GpuTexture depth_;
 };

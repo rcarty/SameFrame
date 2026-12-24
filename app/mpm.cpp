@@ -5,6 +5,8 @@
 #include <cstring>
 #include <utility>
 
+#include "gpu_upload.h"
+
 namespace sf = sameframe;
 
 namespace {
@@ -57,13 +59,6 @@ View makeView(const sf::Camera& camera, uint32_t width, uint32_t height) {
     return view;
 }
 
-uint32_t copyParams(sf::CommandList& cmd, const std::vector<uint8_t>& values, bool* ok) {
-    const sf::TransientAlloc params = cmd.allocTransient(values.size());
-    *ok = params.cpu != nullptr;
-    if (*ok) std::memcpy(params.cpu, values.data(), values.size());
-    return static_cast<uint32_t>(params.offset);
-}
-
 }
 
 sf::Span<const char* const> Mpm::shaders() const { return kShaders; }
@@ -96,7 +91,6 @@ sf::Result Mpm::createBuffers(sf::Device& device) {
         sf::BufferUsage usage;
         sf::BufferHandle* out;
     } buffers[] = {
-        {"mpm start", particleCount_ * sizeof(MpmStart), sf::BufferUsage::CopyDst, &start_},
         {"mpm particles", uint64_t{particleCount_} * kParticleBytes, sf::BufferUsage::CopySrc,
          &particles_},
         {"mpm cells", uint64_t{kCellCount} * 16, sf::BufferUsage::None, &cells_},
@@ -120,26 +114,10 @@ sf::Result Mpm::createBuffers(sf::Device& device) {
 }
 
 sf::Result Mpm::uploadStart(sf::Device& device, const std::vector<MpmStart>& start) {
-    sf::Result result = device.beginFrame();
-    if (result != sf::Result::Ok) return result;
-    const uint64_t size = start.size() * sizeof(MpmStart);
-    sf::CommandList* cmd = device.beginCommands("mpm upload");
-    const sf::TransientAlloc upload = cmd ? cmd->allocTransient(size) : sf::TransientAlloc();
-    if (upload.cpu) {
-        std::memcpy(upload.cpu, start.data(), size);
-        const sf::BufferBarrier before[] = {{start_, sf::Access::None, sf::Access::CopyWrite}};
-        cmd->barrier(before, {});
-        cmd->copyBuffer(start_, 0, upload.buffer, upload.offset, size);
-        const sf::BufferBarrier after[] = {{start_, sf::Access::CopyWrite, kParticlesRead},
-                                           {particles_, sf::Access::None, kParticlesRead}};
-        cmd->barrier(after, {});
-        sf::CommandList* const lists[] = {cmd};
-        result = device.submit(lists);
-    } else {
-        result = sf::Result::OutOfMemory;
-    }
-    device.endFrame();
-    return result;
+    GpuUpload upload(device);
+    const sf::Result result =
+        upload.create("mpm start", start, sf::BufferUsage::Storage, kParticlesRead, &start_);
+    return result == sf::Result::Ok ? upload.finish() : result;
 }
 
 sf::Result Mpm::setShaders(sf::Device& device, sf::Span<const sf::ShaderProgram> programs,
@@ -221,11 +199,9 @@ sf::Result Mpm::createBalls(sf::Device& device, const sf::ShaderProgram& program
 
 sf::Result Mpm::createProjection(sf::Device& device, const sf::ShaderProgram& program,
                                  Pipelines* out) const {
-    const auto isSwitch = [](const sf::ShaderParam& param) { return param.name == "splats"; };
-    const auto found = std::find_if(program.params.begin(), program.params.end(), isSwitch);
-    if (found == program.params.end()) return sf::Result::InvalidArgument;
-    out->switchOffset = found->offset;
-
+    if (!findParam(program, "splats", sf::ParamType::Int, &out->switchOffset)) {
+        return sf::Result::InvalidArgument;
+    }
     sf::Result result = out->projectLayout.init(device, program);
     if (result != sf::Result::Ok) return result;
     sf::BindGroupEntry entries[7];
@@ -294,28 +270,12 @@ void Mpm::destroy(sf::Device& device, Pipelines& pipelines) {
 }
 
 sf::Result Mpm::resize(sf::Device& device, uint32_t width, uint32_t height) {
-    destroyDepth(device);
-    sf::TextureDesc desc;
-    desc.name = "mpm depth";
-    desc.format = sf::Format::Depth32Float;
-    desc.size = {width, height, 1};
-    desc.usage = sf::TextureUsage::RenderTarget;
-    const sf::Result result = device.createTexture(desc, &depth_);
-    if (result != sf::Result::Ok) return result;
-    sf::TextureViewDesc viewDesc;
-    viewDesc.texture = depth_;
-    return device.createTextureView(viewDesc, &depthView_);
-}
-
-void Mpm::destroyDepth(sf::Device& device) {
-    device.destroy(depthView_);
-    device.destroy(depth_);
-    depthView_ = {};
-    depth_ = {};
+    ::destroy(device, depth_);
+    return createDepth(device, "mpm depth", width, height, &depth_);
 }
 
 void Mpm::shutdown(sf::Device& device) {
-    destroyDepth(device);
+    ::destroy(device, depth_);
     destroy(device, pipelines_);
     sortJob_.shutdown(device);
     sort_.shutdown(device);
@@ -342,11 +302,13 @@ void Mpm::dispatch(sf::CommandList& cmd, Kernel kernel, uint32_t paramsOffset) c
 }
 
 void Mpm::simulate(sf::CommandList& cmd, uint64_t number, const DemoTarget& target) {
-    bool ok = false;
-    const uint32_t paramsOffset = copyParams(cmd, target.params[Simulate], &ok);
-    if (!ok) return;
+    const std::vector<uint8_t>& params = target.params[Simulate];
+    uint32_t paramsOffset = 0;
+    if (!copyForFrame(cmd, params.data(), params.size(), &paramsOffset)) return;
     if (number < simulated_) simulated_ = 0;
-    const sf::BufferBarrier toWrite[] = {{particles_, kParticlesRead, sf::Access::ComputeWrite}};
+    // the first step sets all of them, so the old contents don't matter
+    const sf::Access before = simulated_ == 0 ? sf::Access::None : kParticlesRead;
+    const sf::BufferBarrier toWrite[] = {{particles_, before, sf::Access::ComputeWrite}};
     cmd.barrier(toWrite, {});
     sf::ComputePassDesc pass;
     pass.name = "mpm simulate";
@@ -376,9 +338,9 @@ bool Mpm::showsSplats(const DemoTarget& target) const {
 }
 
 bool Mpm::prepareSplats(sf::CommandList& cmd, uint32_t viewOffset, const DemoTarget& target) const {
-    bool ok = false;
-    const uint32_t offsets[] = {copyParams(cmd, target.params[ProjectSplats], &ok), viewOffset};
-    if (!ok) return false;
+    const std::vector<uint8_t>& params = target.params[ProjectSplats];
+    uint32_t offsets[] = {0, viewOffset};
+    if (!copyForFrame(cmd, params.data(), params.size(), &offsets[0])) return false;
     constexpr sf::Access kWrite = sf::Access::ComputeWrite;
     const sf::BufferBarrier toWrite[] = {{splats_, sf::Access::None, kWrite},
                                          {sorted_.keys, sf::Access::None, kWrite},
@@ -402,15 +364,17 @@ bool Mpm::prepareSplats(sf::CommandList& cmd, uint32_t viewOffset, const DemoTar
 
 void Mpm::draw(sf::CommandList& cmd, uint32_t viewOffset, bool splats,
                const DemoTarget& target) const {
-    bool ok = splats;  // they have no params
-    const uint32_t paramsOffset = ok ? 0 : copyParams(cmd, target.params[DrawBalls], &ok);
+    const std::vector<uint8_t>& params = target.params[DrawBalls];
+    uint32_t paramsOffset = 0;
+    // splats have no params
+    const bool ok = splats || copyForFrame(cmd, params.data(), params.size(), &paramsOffset);
     sf::ColorAttachment colors[1];
     colors[0].view = target.view;
     sf::RenderPassDesc pass;
     pass.name = "mpm draw";
     pass.colors = colors;
     pass.timestamps = target.timer->pass(pass.name);
-    if (!splats) pass.depth.view = depthView_;
+    if (!splats) pass.depth.view = depth_.view;
     cmd.beginRenderPass(pass);
     if (ok) {
         const uint32_t offsets[] = {paramsOffset, viewOffset};
@@ -436,14 +400,12 @@ void Mpm::record(sf::CommandList& cmd, const DemoFrame& frame, const DemoTarget&
     sf::TextureBarrier toTarget[2];
     toTarget[0].texture = target.texture;
     toTarget[0].after = sf::Access::ColorTarget;
-    toTarget[1].texture = depth_;
+    toTarget[1].texture = depth_.texture;
     toTarget[1].after = sf::Access::DepthWrite;
     cmd.barrier({}, toTarget);
-    const sf::TransientAlloc allocated = cmd.allocTransient(sizeof(View));
-    if (!allocated.cpu) return;
     const View view = makeView(frame.camera, target.width, target.height);
-    std::memcpy(allocated.cpu, &view, sizeof(view));
-    const auto viewOffset = static_cast<uint32_t>(allocated.offset);
+    uint32_t viewOffset = 0;
+    if (!copyForFrame(cmd, &view, sizeof(view), &viewOffset)) return;
     const bool splats = showsSplats(target);
     if (splats && !prepareSplats(cmd, viewOffset, target)) return;
     draw(cmd, viewOffset, splats, target);

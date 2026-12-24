@@ -26,6 +26,9 @@ sameframe::ShaderCode shaderCode(const sameframe::ShaderProgram& program,
                                  sameframe::ShaderStage stage);
 sameframe::ShaderCode shaderCode(const sameframe::ShaderProgram& program, const char* name);
 
+bool findParam(const sameframe::ShaderProgram& program, const char* name, sameframe::ParamType type,
+               uint32_t* offset);
+
 sameframe::Result createKernel(sameframe::Device& device, const sameframe::ShaderProgram& program,
                                const ProgramLayout& layout, const char* name,
                                sameframe::PipelineHandle* out);

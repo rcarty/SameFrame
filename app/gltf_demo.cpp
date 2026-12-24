@@ -132,16 +132,6 @@ sf::Vec3 lightDirection(const std::vector<uint8_t>& params, uint32_t turnOffset,
                     std::cos(turn) * std::cos(height));
 }
 
-bool findParam(const sf::ShaderProgram& program, const char* name, sf::ParamType type,
-               uint32_t* offset) {
-    for (const sf::ShaderParam& param : program.params) {
-        if (param.name != name || param.type != type) continue;
-        *offset = param.offset;
-        return true;
-    }
-    return false;
-}
-
 }
 
 GltfDemo::GltfDemo(const std::string& path)
@@ -224,7 +214,7 @@ sf::Result GltfDemo::initRays(sf::Device& device) {
     RayScene::Source source;
     source.vertices = vertices_;
     source.indices = indices_;
-    for (const Texture& texture : textures_) source.images.push_back(texture.view);
+    for (const GpuTexture& texture : textures_) source.images.push_back(texture.view);
     source.samplers = {samplers_.data(), samplers_.size()};
     return rayScene_.init(device, *scene_, source);
 }
@@ -242,14 +232,11 @@ sf::Result GltfDemo::createShadowMap(sf::Device& device) {
     sampler.mipFilter = sf::Filter::Nearest;
     sampler.comparison = true;
     sampler.compare = sf::CompareOp::GreaterEqual;
-    sf::Result result = device.createTexture(desc, &shadows_.texture);
+    sf::Result result = ::createTexture(device, desc, &shadows_);
     if (result == sf::Result::Ok) result = device.createSampler(sampler, &shadowSampler_);
     if (result != sf::Result::Ok) return result;
     sf::TextureViewDesc view;
     view.texture = shadows_.texture;
-    view.kind = sf::TextureKind::Tex2DArray;
-    result = device.createTextureView(view, &shadows_.view);
-    view.kind = sf::TextureKind::Tex2D;
     view.layerCount = 1;
     for (uint32_t i = 0; i < kCascades && result == sf::Result::Ok; ++i) {
         view.baseLayer = i;
@@ -260,26 +247,16 @@ sf::Result GltfDemo::createShadowMap(sf::Device& device) {
 
 sf::Result GltfDemo::uploadMeshes(sf::Device& device) {
     GpuUpload upload(device);
-    const auto create = [&](const char* name, const void* data, uint64_t size,
-                            sf::BufferUsage usage, sf::Access access, sf::BufferHandle* out) {
-        sf::BufferDesc desc;
-        desc.name = name;
-        desc.size = size;
-        desc.usage = usage | sf::BufferUsage::CopyDst;
-        const sf::Result result = device.createBuffer(desc, out);
-        return result == sf::Result::Ok ? upload.buffer(*out, data, size, access) : result;
-    };
     const sf::BufferUsage rayUsage =
         hasRays_ ? sf::BufferUsage::Storage | sf::BufferUsage::AccelInput : sf::BufferUsage::None;
     const sf::Access rayAccess =
         hasRays_ ? sf::Access::GraphicsRead | sf::Access::AccelInput : sf::Access::None;
-    sf::Result result = create(
-        "gltf vertices", scene_->vertices.data(), scene_->vertices.size() * sizeof(SceneVertex),
-        sf::BufferUsage::Vertex | rayUsage, sf::Access::VertexRead | rayAccess, &vertices_);
+    sf::Result result =
+        upload.create("gltf vertices", scene_->vertices, sf::BufferUsage::Vertex | rayUsage,
+                      sf::Access::VertexRead | rayAccess, &vertices_);
     if (result != sf::Result::Ok) return result;
-    result =
-        create("gltf indices", scene_->indices.data(), scene_->indices.size() * sizeof(uint32_t),
-               sf::BufferUsage::Index | rayUsage, sf::Access::IndexRead | rayAccess, &indices_);
+    result = upload.create("gltf indices", scene_->indices, sf::BufferUsage::Index | rayUsage,
+                           sf::Access::IndexRead | rayAccess, &indices_);
     if (result != sf::Result::Ok) return result;
 
     std::vector<uint8_t> materials(scene_->materials.size() * sf::kUniformAlignment);
@@ -287,24 +264,20 @@ sf::Result GltfDemo::uploadMeshes(sf::Device& device) {
         const MaterialConstants constants = constantsFor(scene_->materials[i]);
         std::memcpy(&materials[i * sf::kUniformAlignment], &constants, sizeof(constants));
     }
-    result = create("gltf materials", materials.data(), materials.size(), sf::BufferUsage::Uniform,
-                    sf::Access::GraphicsRead, &materials_);
+    result = upload.create("gltf materials", materials, sf::BufferUsage::Uniform,
+                           sf::Access::GraphicsRead, &materials_);
     return result == sf::Result::Ok ? upload.finish() : result;
 }
 
 sf::Result GltfDemo::createTexture(sf::Device& device, const char* name, uint32_t width,
-                                   uint32_t height, uint32_t mipCount, bool srgb, Texture* out) {
+                                   uint32_t height, uint32_t mipCount, bool srgb, GpuTexture* out) {
     sf::TextureDesc desc;
     desc.name = name;
     desc.format = srgb ? sf::Format::RGBA8UnormSrgb : sf::Format::RGBA8Unorm;
     desc.size = {width, height, 1};
     desc.mipCount = mipCount;
     desc.usage = sf::TextureUsage::Sampled | sf::TextureUsage::CopyDst;
-    const sf::Result result = device.createTexture(desc, &out->texture);
-    if (result != sf::Result::Ok) return result;
-    sf::TextureViewDesc view;
-    view.texture = out->texture;
-    return device.createTextureView(view, &out->view);
+    return ::createTexture(device, desc, out);
 }
 
 sf::Result GltfDemo::uploadMaterials(sf::Device& device) {
@@ -321,7 +294,7 @@ sf::Result GltfDemo::uploadMaterials(sf::Device& device) {
     GpuUpload upload(device);
     for (size_t i = 0; i <= scene_->images.size(); ++i) {
         const SceneImage& image = i < scene_->images.size() ? scene_->images[i] : white;
-        Texture& texture = textures_.emplace_back();
+        GpuTexture& texture = textures_.emplace_back();
         sf::Result result = createTexture(device, "gltf", image.width, image.height, image.mipCount,
                                           image.srgb, &texture);
         if (result == sf::Result::Ok) {
@@ -569,41 +542,21 @@ sf::Result GltfDemo::createMaterialGroups(sf::Device& device, bool forShadow,
 }
 
 sf::Result GltfDemo::resize(sf::Device& device, uint32_t width, uint32_t height) {
-    destroyDepth(device);
-    sf::TextureDesc desc;
-    desc.name = "gltf depth";
-    desc.format = sf::Format::Depth32Float;
-    desc.size = {width, height, 1};
-    desc.usage = sf::TextureUsage::RenderTarget;
-    const sf::Result result = device.createTexture(desc, &depth_.texture);
-    if (result != sf::Result::Ok) return result;
-    sf::TextureViewDesc view;
-    view.texture = depth_.texture;
-    return device.createTextureView(view, &depth_.view);
-}
-
-void GltfDemo::destroyDepth(sf::Device& device) {
-    device.destroy(depth_.view);
-    device.destroy(depth_.texture);
-    depth_ = {};
+    ::destroy(device, depth_);
+    return createDepth(device, "gltf depth", width, height, &depth_);
 }
 
 void GltfDemo::shutdown(sf::Device& device) {
-    destroyDepth(device);
+    ::destroy(device, depth_);
     destroy(device, programs_);
     rayScene_.shutdown(device);
     environment_.shutdown(device);
     for (sf::TextureViewHandle& layer : shadowLayers_) device.destroy(std::exchange(layer, {}));
-    device.destroy(shadows_.view);
-    device.destroy(shadows_.texture);
+    ::destroy(device, shadows_);
     device.destroy(shadowSampler_);
-    shadows_ = {};
     shadowSampler_ = {};
     shadowsDrawn_ = false;
-    for (const Texture& texture : textures_) {
-        device.destroy(texture.view);
-        device.destroy(texture.texture);
-    }
+    for (GpuTexture& texture : textures_) ::destroy(device, texture);
     textures_.clear();
     for (const sf::SamplerHandle sampler : samplers_) device.destroy(sampler);
     samplers_.clear();
@@ -651,10 +604,9 @@ void GltfDemo::record(sf::CommandList& cmd, const DemoFrame& frame, const DemoTa
     constants.skyTurn[1] = std::cos(skyTurn);
     constants.skyMaxMip = static_cast<float>(Environment::kMips - 1);
     constants.encodeSrgb = programs_.encodeSrgb ? 1 : 0;
-    const sf::TransientAlloc params = cmd.allocTransient(values.size());
-    const sf::TransientAlloc view = cmd.allocTransient(sizeof(ViewConstants));
-    if (params.cpu) std::memcpy(params.cpu, values.data(), values.size());
-    if (view.cpu) std::memcpy(view.cpu, &constants, sizeof(constants));
+    uint32_t offsets[2] = {};
+    const bool ok = copyForFrame(cmd, values.data(), values.size(), &offsets[0]) &&
+                    copyForFrame(cmd, &constants, sizeof(constants), &offsets[1]);
 
     // blended draws go last, from back to front
     std::sort(draws_.begin() + static_cast<std::ptrdiff_t>(opaqueCount_), draws_.end(),
@@ -669,9 +621,7 @@ void GltfDemo::record(sf::CommandList& cmd, const DemoFrame& frame, const DemoTa
     toTarget[1].texture = depth_.texture;
     toTarget[1].after = sf::Access::DepthWrite;
     cmd.barrier({}, toTarget);
-    const uint32_t offsets[] = {static_cast<uint32_t>(params.offset),
-                                static_cast<uint32_t>(view.offset)};
-    const bool hasDepth = kind == DrawKind::Traced && params.cpu && view.cpu;
+    const bool hasDepth = kind == DrawKind::Traced && ok;
     if (hasDepth) recordDepth(cmd, *target.timer, offsets);
     sf::ColorAttachment colors[1];
     colors[0].view = target.view;
@@ -683,7 +633,7 @@ void GltfDemo::record(sf::CommandList& cmd, const DemoFrame& frame, const DemoTa
     if (hasDepth) pass.depth.load = sf::LoadOp::Load;
     pass.timestamps = target.timer->pass(pass.name);
     cmd.beginRenderPass(pass);
-    if (params.cpu && view.cpu) {
+    if (ok) {
         recordDraws(cmd, programs_.main, kind, 0, opaqueCount_, offsets);
         cmd.setPipeline(programs_.sky);
         cmd.setBindGroup(0, programs_.main.shared, offsets);
@@ -727,12 +677,10 @@ void GltfDemo::recordShadows(sf::CommandList& cmd, const std::array<Cascade, kCa
         pass.depth.view = shadowLayers_[i];
         pass.depth.store = sf::StoreOp::Store;
         pass.timestamps = timer.pass(pass.name);
-        const sf::TransientAlloc view = cmd.allocTransient(sizeof(sf::Mat4));
+        uint32_t offset = 0;
         cmd.beginRenderPass(pass);
-        if (view.cpu) {
-            std::memcpy(view.cpu, &cascades[i].clipFromWorld, sizeof(sf::Mat4));
-            const uint32_t offsets[] = {static_cast<uint32_t>(view.offset)};
-            recordDraws(cmd, programs_.shadow, DrawKind::Shadow, 0, opaqueCount_, offsets);
+        if (copyForFrame(cmd, &cascades[i].clipFromWorld, sizeof(sf::Mat4), &offset)) {
+            recordDraws(cmd, programs_.shadow, DrawKind::Shadow, 0, opaqueCount_, {&offset, 1});
         }
         cmd.endRenderPass();
     }

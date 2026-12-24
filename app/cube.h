@@ -1,6 +1,7 @@
 #pragma once
 
 #include "demo.h"
+#include "gpu_texture.h"
 #include "program_layout.h"
 #include "sameframe/rhi.h"
 
@@ -26,9 +27,7 @@ private:
                                     const sameframe::ShaderProgram& program,
                                     sameframe::Format format, Pipeline* out);
     static void destroy(sameframe::Device& device, Pipeline& pipeline);
-    void destroyDepth(sameframe::Device& device);
 
     Pipeline pipeline_;
-    sameframe::TextureHandle depth_;
-    sameframe::TextureViewHandle depthView_;
+    GpuTexture depth_;
 };

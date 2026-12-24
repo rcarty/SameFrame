@@ -2,7 +2,6 @@
 
 #include <algorithm>
 #include <cmath>
-#include <cstring>
 #include <iterator>
 #include <random>
 #include <utility>
@@ -36,13 +35,6 @@ void nextNormals(std::mt19937& random, float* out) {
 }
 
 uint32_t groupsFor(uint32_t size) { return (size + kGroupSize - 1) / kGroupSize; }
-
-bool copyParams(sf::CommandList& cmd, const std::vector<uint8_t>& values, uint32_t* offset) {
-    const sf::TransientAlloc params = cmd.allocTransient(values.size());
-    if (params.cpu) std::memcpy(params.cpu, values.data(), values.size());
-    *offset = static_cast<uint32_t>(params.offset);
-    return params.cpu != nullptr;
-}
 
 }
 
@@ -87,8 +79,6 @@ sf::Result OceanWaves::createBuffers(sf::Device& device) {
         sf::BufferUsage usage;
         sf::BufferHandle* out;
     } buffers[] = {
-        {"ocean waves", waves.size() * sizeof(OceanWave), sf::BufferUsage::CopyDst, &waves_},
-        {"ocean circle", circle.size() * sizeof(float), sf::BufferUsage::CopyDst, &circle_},
         {"ocean spectrum", uint64_t{kTexels} * kOceanCascades * kFieldBytes,
          sf::BufferUsage::CopySrc, &spectrum_},
         {"ocean fields", uint64_t{kTexels} * kOceanBatches * kFieldBytes, sf::BufferUsage::CopySrc,
@@ -106,9 +96,9 @@ sf::Result OceanWaves::createBuffers(sf::Device& device) {
     }
     GpuUpload upload(device);
     sf::Result result =
-        upload.buffer(waves_, waves.data(), waves.size() * sizeof(OceanWave), kRead);
+        upload.create("ocean waves", waves, sf::BufferUsage::Storage, kRead, &waves_);
     if (result != sf::Result::Ok) return result;
-    result = upload.buffer(circle_, circle.data(), circle.size() * sizeof(float), kRead);
+    result = upload.create("ocean circle", circle, sf::BufferUsage::Storage, kRead, &circle_);
     return result == sf::Result::Ok ? upload.finish() : result;
 }
 
@@ -285,8 +275,8 @@ void OceanWaves::record(sf::CommandList& cmd, uint64_t frame,
                         sf::Span<const std::vector<uint8_t>> params, GpuTimer& timer) {
     uint32_t wavesOffset = 0;
     uint32_t mapsOffset = 0;
-    if (!copyParams(cmd, params[Waves], &wavesOffset) ||
-        !copyParams(cmd, params[Maps], &mapsOffset)) {
+    if (!copyForFrame(cmd, params[Waves].data(), params[Waves].size(), &wavesOffset) ||
+        !copyForFrame(cmd, params[Maps].data(), params[Maps].size(), &mapsOffset)) {
         return;
     }
     const bool restart = lastParams_ != params[Waves];
