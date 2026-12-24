@@ -468,6 +468,7 @@ void VulkanDevice::fillCaps() {
     caps_.minWaveSize = v13.minSubgroupSize;
     caps_.maxWaveSize = v13.maxSubgroupSize;
     timestampPeriod_ = limits.timestampPeriod;
+    splitsTimestamps = v12.driverID == VK_DRIVER_ID_MESA_KOSMICKRISP;
 
     caps_.features = Feature::BlockingWait;
     constexpr VkSubgroupFeatureFlags kWaveOps =

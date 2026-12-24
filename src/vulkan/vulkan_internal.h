@@ -194,6 +194,7 @@ private:
     VkBuffer buffer(BufferHandle handle, const char* call);
     void beginTimestamps(const PassTimestamps& timestamps);
     void endTimestamps();
+    void writeTimestamp(VkQueryPool pool, uint32_t index);
     void recordCopy(const BufferTextureCopy& copy, bool toTexture);
     VkDeviceAddress writeInstances(Span<const AccelInstance> instances);
     void waitForAccelStructs(bool built);
@@ -277,6 +278,7 @@ public:
     VolkDeviceTable vk = {};
     uint32_t queueFamily = 0;
     bool hasDebugUtils = false;
+    bool splitsTimestamps = false;
 
     Pool<VulkanBuffer, BufferHandle> buffers;
     Pool<VulkanTexture, TextureHandle> textures;

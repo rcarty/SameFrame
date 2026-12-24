@@ -309,15 +309,37 @@ void VulkanCommandList::beginTimestamps(const PassTimestamps& timestamps) {
     }
     device_.vk.vkCmdResetQueryPool(cmd_, heap->pool, timestamps.beginIndex, 1);
     device_.vk.vkCmdResetQueryPool(cmd_, heap->pool, timestamps.endIndex, 1);
-    device_.vk.vkCmdWriteTimestamp2(cmd_, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, heap->pool,
-                                    timestamps.beginIndex);
+    writeTimestamp(heap->pool, timestamps.beginIndex);
 }
 
 void VulkanCommandList::endTimestamps() {
     const VulkanTimestampHeap* heap = device_.timestampHeaps.get(timestamps_.heap);
     if (!heap) return;
-    device_.vk.vkCmdWriteTimestamp2(cmd_, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, heap->pool,
-                                    timestamps_.endIndex);
+    writeTimestamp(heap->pool, timestamps_.endIndex);
+}
+
+void VulkanCommandList::writeTimestamp(VkQueryPool pool, uint32_t index) {
+    // KosmicKrisp gives every timestamp in a Metal pass the same time, so each needs its own pass
+    if (device_.splitsTimestamps) {
+        VkMemoryBarrier2 all = {};
+        all.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER_2;
+        all.srcStageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
+        all.srcAccessMask = VK_ACCESS_2_MEMORY_WRITE_BIT;
+        all.dstStageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
+        all.dstAccessMask = VK_ACCESS_2_MEMORY_READ_BIT | VK_ACCESS_2_MEMORY_WRITE_BIT;
+        VkDependencyInfo barrier = {};
+        barrier.sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO;
+        barrier.memoryBarrierCount = 1;
+        barrier.pMemoryBarriers = &all;
+        device_.vk.vkCmdPipelineBarrier2(cmd_, &barrier);
+        VkRenderingInfo empty = {};
+        empty.sType = VK_STRUCTURE_TYPE_RENDERING_INFO;
+        empty.renderArea.extent = {1, 1};
+        empty.layerCount = 1;
+        device_.vk.vkCmdBeginRendering(cmd_, &empty);
+    }
+    device_.vk.vkCmdWriteTimestamp2(cmd_, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, pool, index);
+    if (device_.splitsTimestamps) device_.vk.vkCmdEndRendering(cmd_);
 }
 
 void VulkanCommandList::beginComputePass(const ComputePassDesc& desc) {
