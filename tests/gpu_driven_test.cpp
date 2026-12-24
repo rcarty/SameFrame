@@ -164,10 +164,12 @@ bool runFrames(sf::Device& device, sf::ShaderCompiler& compiler, bool occlusion,
     return result == sf::Result::Ok;
 }
 
-bool sameImages(const Run& a, const Run& b, const char* what) {
-    // GPUs may round an edge differently between APIs
+// GPUs may round an edge differently between APIs
+constexpr size_t kAllowedOver = size_t{kWidth} * kHeight / 1000;
+
+bool sameImages(const Run& a, const Run& b, const char* what, size_t allowedOver = kAllowedOver) {
     sf::CompareOptions options;
-    options.allowedOver = size_t{kWidth} * kHeight / 1000;
+    options.allowedOver = allowedOver;
     bool ok = true;
     for (size_t i = 0; i < kFrames; ++i) {
         const sf::CompareResult result = compareImages(a.images[i], b.images[i], options);
@@ -202,7 +204,11 @@ bool testDevice(sf::Device& device, sf::ShaderCompiler& compiler, Run* first) {
         *first = std::move(culled);
         return ok;
     }
-    return sameImages(*first, culled, (std::string(name) + " and the first API").c_str()) && ok;
+    // Apple GPUs share derivatives between triangles, but not on Vulkan
+    const bool apple = std::strncmp(device.caps().adapterName, "Apple", 5) == 0;
+    return sameImages(*first, culled, (std::string(name) + " and the first API").c_str(),
+                      apple ? kAllowedOver * 10 : kAllowedOver) &&
+           ok;
 }
 
 }
