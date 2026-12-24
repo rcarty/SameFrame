@@ -1,4 +1,5 @@
 #include <cstdio>
+#include <string>
 #include <vector>
 
 #include "shader/shader_compiler.h"
@@ -29,6 +30,25 @@ bool testShadowTypes(sf::ShaderCompiler& compiler) {
                          samplers, depths);
             return false;
         }
+    }
+    return true;
+}
+
+// a bool is one byte in a storage buffer on Metal, and nothing should change that
+bool testMetalLayout(sf::ShaderCompiler& compiler, const std::string& file) {
+    sf::ShaderProgram program;
+    std::string messages;
+    if (!compiler.compile(sf::Backend::Metal, file.c_str(), &program, &messages)) {
+        std::fprintf(stderr, "%s", messages.c_str());
+        return false;
+    }
+    const std::vector<uint8_t>& code = program.entryPoints[0].code;
+    const std::string text(code.begin(), code.end());
+    const std::vector<sf::BindGroupLayoutEntry>& entries = program.groups[0].entries;
+    if (text.find("uint isLit") != std::string::npos || entries.size() != 3 ||
+        entries[0].structStride != 16 || entries[1].structStride != 24) {
+        std::fprintf(stderr, "a storage buffer's struct has the wrong layout on Metal\n");
+        return false;
     }
     return true;
 }
@@ -65,5 +85,6 @@ int main(int argc, char** argv) {
             return 1;
         }
     }
-    return testShadowTypes(compiler) ? 0 : 1;
+    const std::string layouts = std::string(argv[1]) + "/../tests/metal_layout.slang";
+    return testShadowTypes(compiler) && testMetalLayout(compiler, layouts) ? 0 : 1;
 }

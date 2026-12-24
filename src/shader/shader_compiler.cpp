@@ -90,15 +90,16 @@ uint32_t alignTo(uint32_t size, uint32_t alignment) {
     return (size + alignment - 1) / alignment * alignment;
 }
 
-// how fixMetal() lays out constant buffers
-MetalSize metalSize(slang::TypeLayoutReflection* type) {
+// fixMetal() changes constant buffers, but Slang doesn't count handles in either kind
+MetalSize metalSize(slang::TypeLayoutReflection* type, bool isUniform) {
     const MetalSize known = {static_cast<uint32_t>(type->getSize()),
                              static_cast<uint32_t>(std::max(type->getAlignment(), 1))};
     switch (type->getKind()) {
         case Kind::Scalar:
+            if (!isUniform) return known;
             return {std::max(known.bytes, 4u), std::max(known.alignment, 4u)};
         case Kind::Vector:
-            if (type->getColumnCount() != 3) return known;
+            if (!isUniform || type->getColumnCount() != 3) return known;
             return {known.bytes / 4 * 3, known.alignment};
         case Kind::Matrix:
         case Kind::Array:
@@ -110,7 +111,7 @@ MetalSize metalSize(slang::TypeLayoutReflection* type) {
     }
     MetalSize total;
     for (unsigned i = 0; i < type->getFieldCount(); ++i) {
-        const MetalSize field = metalSize(type->getFieldByIndex(i)->getTypeLayout());
+        const MetalSize field = metalSize(type->getFieldByIndex(i)->getTypeLayout(), isUniform);
         total.bytes = alignTo(total.bytes, field.alignment) + field.bytes;
         total.alignment = std::max(total.alignment, field.alignment);
     }
@@ -130,7 +131,7 @@ bool holdsHandle(slang::TypeLayoutReflection* type) {
 }
 
 uint32_t uniformBytes(slang::TypeLayoutReflection* type, Backend backend) {
-    if (backend == Backend::Metal) return metalSize(type).bytes;
+    if (backend == Backend::Metal) return metalSize(type, true).bytes;
     return static_cast<uint32_t>(type->getSize());
 }
 
@@ -196,7 +197,7 @@ bool readParams(slang::VariableLayoutReflection* buffer, Backend backend, Shader
             return fail(messages, field->getName(), "params can only be 32-bit values and vectors");
         }
         if (backend == Backend::Metal) {
-            const MetalSize size = metalSize(field->getTypeLayout());
+            const MetalSize size = metalSize(field->getTypeLayout(), true);
             param.offset = alignTo(metalEnd, size.alignment);
             metalEnd = param.offset + size.bytes;
         }
@@ -349,7 +350,7 @@ bool readGroup(slang::VariableLayoutReflection* block, Backend backend, ShaderSt
             slang::TypeLayoutReflection* element = field->getTypeLayout()->getElementTypeLayout();
             if (element && holdsHandle(element)) {
                 out->bindless = true;
-                if (entry.structStride > 0) entry.structStride = metalSize(element).bytes;
+                if (entry.structStride > 0) entry.structStride = metalSize(element, false).bytes;
             }
         } else {
             const Category category = field->getCategoryByIndex(0);

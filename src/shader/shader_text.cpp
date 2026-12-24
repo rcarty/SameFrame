@@ -48,7 +48,9 @@ void packUniforms(std::string* metal) {
         for (size_t at = 0; at < body.size();) {
             size_t stop = at;
             while (stop < body.size() && isName(body[stop])) ++stop;
-            if (stop > at) names.push_back(body.substr(at, stop - at));
+            // but not the ones it points to, as those are in storage buffers
+            const bool isPointer = body.compare(stop, 8, " device*") == 0;
+            if (stop > at && !isPointer) names.push_back(body.substr(at, stop - at));
             at = stop + 1;
         }
     }
