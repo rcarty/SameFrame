@@ -105,14 +105,18 @@ void Runner::handle(const std::string& line) {
         ready_ = true;
         if (parts.size() > 1) slangVersion_ = parts[1];
         // leave out what this machine doesn't have
-        left_.erase(std::remove_if(left_.begin(), left_.end(),
-                                   [this](sf::Backend backend) {
-                                       return std::none_of(devices_.begin(), devices_.end(),
-                                                           [backend](const DeviceInfo& device) {
-                                                               return device.backend == backend;
-                                                           });
-                                   }),
-                    left_.end());
+        const auto missing =
+            std::stable_partition(left_.begin(), left_.end(), [this](sf::Backend backend) {
+                return std::any_of(
+                    devices_.begin(), devices_.end(),
+                    [backend](const DeviceInfo& device) { return device.backend == backend; });
+            });
+        for (auto backend = missing; backend != left_.end(); ++backend) {
+            if (std::find(skipped_.begin(), skipped_.end(), *backend) == skipped_.end()) {
+                skipped_.push_back(*backend);
+            }
+        }
+        left_.erase(missing, left_.end());
         if (left_.empty()) {
             busy_ = false;
         } else if (busy_) {

@@ -53,6 +53,8 @@ public:
     const std::vector<Outcome>& outcomes() const { return outcomes_; }
     // empty until it has started
     const std::vector<DeviceInfo>& devices() const { return devices_; }
+    // asked for, but this machine doesn't have them
+    const std::vector<sameframe::Backend>& skipped() const { return skipped_; }
     const std::string& slangVersion() const { return slangVersion_; }
 
 private:
@@ -72,6 +74,7 @@ private:
     std::vector<sameframe::Backend> left_;
     std::vector<Outcome> outcomes_;
     std::vector<DeviceInfo> devices_;
+    std::vector<sameframe::Backend> skipped_;
     std::string slangVersion_;
     Outcome current_;
     bool haveCurrent_ = false;

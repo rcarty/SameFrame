@@ -16,6 +16,7 @@
 #include <system_error>
 #include <utility>
 
+#include "backend.h"
 #include "case_files.h"
 #include "causes.h"
 #include "generate.h"
@@ -73,6 +74,10 @@ bool makeFolder(const std::string& path) {
     fs::create_directories(path, error);
     if (error) std::fprintf(stderr, "can't make %s\n", path.c_str());
     return !error;
+}
+
+void printSkipped(sf::Backend backend) {
+    std::printf("%s was skipped, as there's no device for it\n", backendName(backend));
 }
 
 Case caseOf(const Shader& shader) {
@@ -166,6 +171,9 @@ private:
 
     void finish(Slot& slot) {
         if (slot.runner.broken()) return;
+        for (const sf::Backend backend : slot.runner.skipped()) {
+            if (skipped_.insert(backend).second) printSkipped(backend);
+        }
         Task& task = *slot.task;
         const std::vector<Outcome>& outcomes = slot.runner.outcomes();
         const std::string problem = describeProblem(outcomes);
@@ -362,6 +370,9 @@ private:
         std::printf("%s\n", text);
         std::fflush(stdout);
         std::string summary = std::string("# Shader hunt\n\n") + text + ".\n";
+        for (const sf::Backend backend : skipped_) {
+            summary += std::string("\n") + backendName(backend) + " was skipped.\n";
+        }
         if (!problems_.empty()) summary += "\n| Shaders | Kept | Problem |\n| --- | --- | --- |\n";
         for (const auto& [name, problem] : problems_) {
             std::string cell = name;
@@ -423,6 +434,7 @@ private:
     std::deque<TaskPtr> waiting_;
     std::map<std::string, Problem> problems_;
     std::vector<std::pair<uint64_t, std::string>> unfinished_;
+    std::set<sf::Backend> skipped_;
     std::set<size_t> shapes_;  // of the shaders that were kept
     uint64_t nextSeed_ = 0;
     uint64_t endSeed_ = UINT64_MAX;
@@ -443,6 +455,7 @@ int runCase(const HuntOptions& options) {
     Runner runner(options.worker);
     runner.start("run", options.folder, options.backends, options.limitSeconds);
     while (!runner.poll()) SDL_Delay(1);
+    for (const sf::Backend backend : runner.skipped()) printSkipped(backend);
     if (runner.broken() || runner.outcomes().empty()) {
         std::fprintf(stderr, "can't run %s\n", options.folder.c_str());
         return 2;
