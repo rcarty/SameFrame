@@ -1,3 +1,9 @@
+#if defined(SAMEFRAME_VULKAN_SDK)
+#include <dlfcn.h>
+
+#include <cstdlib>
+#endif
+
 #include <algorithm>
 #include <cstdarg>
 #include <cstdio>
@@ -37,6 +43,23 @@ int adapterScore(VkPhysicalDeviceType type) {
         default:
             return 1;
     }
+}
+
+bool loadVulkan() {
+    if (volkInitialize() == VK_SUCCESS) return true;
+#if defined(SAMEFRAME_VULKAN_SDK)
+    // the loader doesn't look in its own SDK for drivers or layers
+    setenv("VK_DRIVER_FILES", SAMEFRAME_VULKAN_SDK "/share/vulkan/icd.d/libkosmickrisp_icd.json",
+           0);
+    setenv("VK_ADD_LAYER_PATH", SAMEFRAME_VULKAN_SDK "/share/vulkan/explicit_layer.d", 0);
+    void* loader = dlopen(SAMEFRAME_VULKAN_SDK "/lib/libvulkan.dylib", RTLD_NOW | RTLD_LOCAL);
+    void* entry = loader ? dlsym(loader, "vkGetInstanceProcAddr") : nullptr;
+    if (!entry) return false;
+    volkInitializeCustom(reinterpret_cast<PFN_vkGetInstanceProcAddr>(entry));
+    return true;
+#else
+    return false;
+#endif
 }
 
 struct FeatureChain {
@@ -189,7 +212,7 @@ VKAPI_ATTR VkBool32 VKAPI_CALL VulkanDevice::onDebugMessage(
 Result VulkanDevice::init(const DeviceDesc& desc) {
     log_ = desc.log;
     logUser_ = desc.logUser;
-    if (volkInitialize() != VK_SUCCESS) {
+    if (!loadVulkan()) {
         log(LogLevel::Error, "no Vulkan driver found");
         return Result::Unsupported;
     }
