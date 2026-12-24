@@ -120,9 +120,9 @@ bool copyShaders(const fs::path& folder, const ShaderCheck& check, std::string* 
     const fs::path main = fs::path((*files)[0]);
     *mainName = main.filename().string();
     std::error_code error;
-    const fs::path root = fs::absolute(main, error).parent_path();
+    const fs::path root = fs::canonical(main, error).parent_path();
     for (const std::string& file : *files) {
-        fs::path name = fs::absolute(file, error).lexically_relative(root);
+        fs::path name = fs::canonical(file, error).lexically_relative(root);
         if (name.empty() || *name.begin() == "..") name = fs::path(file).filename();
         fs::create_directories((folder / name).parent_path(), error);
         if (fs::copy_file(file, folder / name, fs::copy_options::overwrite_existing, error))
