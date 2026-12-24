@@ -30,7 +30,7 @@ struct ChildWindow {
     sameframe::NativeWindow content;
 };
 
-// child windows let the mouse through to the main window, and only work on Win32 and X11
+// child windows let the mouse through to the main window, and only work on Win32, X11 and macOS
 // they start in the top left corner, behind any made before
 bool createChildWindow(SDL_Window* parent, uint32_t width, uint32_t height, ChildWindow* out);
 void resizeChildWindow(const ChildWindow& child, uint32_t width, uint32_t height);

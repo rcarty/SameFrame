@@ -1,5 +1,10 @@
 cmake_minimum_required(VERSION 3.25)
 project(sameframe LANGUAGES C CXX)
+if(APPLE)
+  enable_language(OBJCXX)
+  set(CMAKE_OBJCXX_STANDARD 17)
+  set(CMAKE_OBJCXX_STANDARD_REQUIRED ON)
+endif()
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -312,6 +317,10 @@ target_compile_definitions(sameframe PRIVATE SDL_MAIN_HANDLED SAMEFRAME_SHADER_D
 if(UNIX AND NOT APPLE)
   find_package(X11 REQUIRED)
   target_link_libraries(sameframe PRIVATE X11::X11)
+elseif(APPLE)
+  target_sources(sameframe PRIVATE app/window_mac.mm)
+  set_source_files_properties(app/window_mac.mm PROPERTIES COMPILE_OPTIONS -fobjc-arc)
+  target_link_libraries(sameframe PRIVATE "-framework AppKit" "-framework QuartzCore")
 endif()
 sameframe_options(sameframe)
 

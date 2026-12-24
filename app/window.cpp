@@ -29,6 +29,11 @@ bool nativeWindow(SDL_Window* window, sf::NativeWindow* out) {
 
 void waitForBrowser() {}
 
+#endif
+
+// the Mac versions are in window_mac.mm
+#if !defined(__EMSCRIPTEN__) && !defined(__APPLE__)
+
 bool nativeWindow(SDL_Window* window, sf::NativeWindow* out) {
     const SDL_PropertiesID properties = SDL_GetWindowProperties(window);
     const auto pointer = [&](const char* name) {
@@ -173,7 +178,7 @@ void destroyChildWindow(const ChildWindow& child) {
     XDestroyWindow(displayOf(child.clip), child.clip.xlibWindow);
 }
 
-#else
+#elif !defined(__APPLE__)
 
 bool createChildWindow(SDL_Window* /*parent*/, uint32_t /*width*/, uint32_t /*height*/,
                        ChildWindow* /*out*/) {
