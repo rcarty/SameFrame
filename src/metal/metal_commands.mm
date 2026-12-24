@@ -338,30 +338,30 @@ void MetalCommandList::buildAccelStructs(Span<const AccelBuild> builds) {
     }
 }
 
-bool MetalCommandList::beginTimestamps(const PassTimestamps& timestamps) {
-    timestamps_ = timestamps;
-    if (!timestamps.heap) return true;
+// nil when this pass isn't timed
+id<MTL4CounterHeap> MetalCommandList::checkTimestamps(const PassTimestamps& timestamps) {
+    timestamps_ = {};
+    if (!timestamps.heap) return nil;
     const MetalTimestampHeap* heap = device_.timestampHeaps.get(timestamps.heap);
     if (!heap || timestamps.beginIndex >= heap->count || timestamps.endIndex >= heap->count) {
         error("pass timestamps are outside their heap");
-        timestamps_.heap = {};
-        return false;
+        return nil;
     }
-    [cmd_ writeTimestampIntoHeap:heap->heap atIndex:timestamps.beginIndex];
-    return true;
-}
-
-void MetalCommandList::endTimestamps() {
-    const MetalTimestampHeap* heap = device_.timestampHeaps.get(timestamps_.heap);
-    if (heap) [cmd_ writeTimestampIntoHeap:heap->heap atIndex:timestamps_.endIndex];
+    timestamps_ = timestamps;
+    return heap->heap;
 }
 
 void MetalCommandList::beginComputePass(const ComputePassDesc& desc) {
     if (!require(State::Recording, "beginComputePass()")) return;
     @autoreleasepool {
         closeCompute();
-        beginTimestamps(desc.timestamps);
         openCompute(desc.name);
+        id<MTL4CounterHeap> timer = checkTimestamps(desc.timestamps);
+        if (timer) {
+            [compute_ writeTimestampWithGranularity:MTL4TimestampGranularityPrecise
+                                           intoHeap:timer
+                                            atIndex:timestamps_.beginIndex];
+        }
     }
     hasPipeline_ = false;
     state_ = State::ComputePass;
@@ -369,8 +369,13 @@ void MetalCommandList::beginComputePass(const ComputePassDesc& desc) {
 
 void MetalCommandList::endComputePass() {
     if (!require(State::ComputePass, "endComputePass()")) return;
+    const MetalTimestampHeap* timer = device_.timestampHeaps.get(timestamps_.heap);
+    if (timer) {
+        [compute_ writeTimestampWithGranularity:MTL4TimestampGranularityPrecise
+                                       intoHeap:timer->heap
+                                        atIndex:timestamps_.endIndex];
+    }
     closeCompute();
-    endTimestamps();
     state_ = State::Recording;
 }
 
@@ -429,10 +434,17 @@ void MetalCommandList::beginRenderPass(const RenderPassDesc& desc) {
             return;
         }
         closeCompute();
-        beginTimestamps(desc.timestamps);
         render_ = [cmd_ renderCommandEncoderWithDescriptor:info];
         render_.label = toString(desc.name);
         waitForEarlier(render_);
+        // the start of the first stage to the end of the last, as passes can overlap
+        id<MTL4CounterHeap> timer = checkTimestamps(desc.timestamps);
+        if (timer) {
+            [render_ writeTimestampWithGranularity:MTL4TimestampGranularityPrecise
+                                        afterStage:MTLRenderStageVertex
+                                          intoHeap:timer
+                                           atIndex:timestamps_.beginIndex];
+        }
         [render_ setArgumentTable:table_ atStages:MTLRenderStageVertex | MTLRenderStageFragment];
         passWidth_ = width;
         passHeight_ = height;
@@ -446,9 +458,15 @@ void MetalCommandList::beginRenderPass(const RenderPassDesc& desc) {
 
 void MetalCommandList::endRenderPass() {
     if (!require(State::RenderPass, "endRenderPass()")) return;
+    const MetalTimestampHeap* timer = device_.timestampHeaps.get(timestamps_.heap);
+    if (timer) {
+        [render_ writeTimestampWithGranularity:MTL4TimestampGranularityPrecise
+                                    afterStage:MTLRenderStageFragment
+                                      intoHeap:timer->heap
+                                       atIndex:timestamps_.endIndex];
+    }
     [render_ endEncoding];
     render_ = nil;
-    endTimestamps();
     state_ = State::Recording;
 }
 

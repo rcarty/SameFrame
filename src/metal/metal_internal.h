@@ -181,8 +181,7 @@ private:
     id<MTL4ComputeCommandEncoder> openCompute(const char* name);
     id<MTL4ComputeCommandEncoder> copies();
     void closeCompute();
-    bool beginTimestamps(const PassTimestamps& timestamps);
-    void endTimestamps();
+    id<MTL4CounterHeap> checkTimestamps(const PassTimestamps& timestamps);
     void recordCopy(const BufferTextureCopy& copy, bool toTexture);
     bool writeInstances(Span<const AccelInstance> instances, MTL4BufferRange* out);
 

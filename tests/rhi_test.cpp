@@ -258,6 +258,11 @@ void testCompute(Test& test) {
     device.waitIdle();
     check(test, tail.size() == 3 && tail[0] == 0 && tail[2] == 0, "unaligned read");
     check(test, !timed || (times.size() == 2 && times[1] >= times[0]), "timestamp order");
+    // others can round the times
+    const sf::Backend backend = device.caps().backend;
+    const bool isExact = backend == sf::Backend::Vulkan || backend == sf::Backend::Metal;
+    check(test, !timed || !isExact || times.size() != 2 || times[1] > times[0],
+          "compute pass took no time");
     if (timed && times.size() == 2) {
         std::printf("compute pass took %llu ns\n",
                     static_cast<unsigned long long>(times[1] - times[0]));
