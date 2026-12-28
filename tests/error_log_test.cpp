@@ -31,6 +31,7 @@ int main() {
         ErrorLog log;
         std::atomic<int> waiting{kThreads};
         std::vector<std::thread> threads;
+        threads.reserve(kThreads);
         for (int thread = 0; thread < kThreads; ++thread) {
             threads.emplace_back([&log, &waiting, thread] {
                 const std::string text = message(thread);
