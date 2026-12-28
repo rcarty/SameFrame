@@ -246,6 +246,7 @@ private:
     WGPUBuffer createNativeBuffer(const char* name, uint64_t size, WGPUBufferUsage usage);
     Result createPipelineLayout(const PipelineLayout& desc, WGPUPipelineLayout* out);
     Result createShaderModule(const ShaderCode& shader, WGPUShaderModule* out);
+    bool shaderParsed(WGPUShaderModule module);
     PendingPipeline* addPipeline();
     static void pipelineReady(void* user, WGPUCreatePipelineAsyncStatus status,
                               WebgpuPipeline pipeline, WGPUStringView message);

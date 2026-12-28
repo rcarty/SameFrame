@@ -391,7 +391,26 @@ Result WebgpuDevice::createShaderModule(const ShaderCode& shader, WGPUShaderModu
     info.nextInChain = &source.chain;
     info.label = toWebgpu(shader.entryPoint);
     *out = wgpuDeviceCreateShaderModule(device, &info);
-    return *out ? Result::Ok : Result::OutOfMemory;
+    if (!*out) return Result::OutOfMemory;
+    return !canBlock_ || shaderParsed(*out) ? Result::Ok : Result::InvalidArgument;
+}
+
+// without validation, Dawn crashes on a pipeline whose shader didn't parse
+bool WebgpuDevice::shaderParsed(WGPUShaderModule module) {
+    bool parsed = false;
+    WGPUCompilationInfoCallbackInfo callback = WGPU_COMPILATION_INFO_CALLBACK_INFO_INIT;
+    callback.mode = callbackMode();
+    callback.userdata1 = &parsed;
+    callback.callback = [](WGPUCompilationInfoRequestStatus status, const WGPUCompilationInfo* info,
+                           void* user, void* /*unused*/) {
+        if (status != WGPUCompilationInfoRequestStatus_Success) return;
+        bool ok = true;
+        for (size_t i = 0; i < info->messageCount; ++i) {
+            ok = ok && info->messages[i].type != WGPUCompilationMessageType_Error;
+        }
+        *static_cast<bool*>(user) = ok;
+    };
+    return wait(wgpuShaderModuleGetCompilationInfo(module, callback), UINT64_MAX) && parsed;
 }
 
 WebgpuDevice::PendingPipeline* WebgpuDevice::addPipeline() {
