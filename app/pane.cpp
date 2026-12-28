@@ -22,9 +22,7 @@ void Pane::onLog(sf::LogLevel level, const char* message, void* user) {
     auto* pane = static_cast<Pane*>(user);
     std::fprintf(stderr, "%s %s: %s\n", backendName(pane->desc_.backend),
                  kNames[static_cast<size_t>(level)], message);
-    if (level != sf::LogLevel::Error) return;
-    pane->sawError_ = true;
-    pane->lastError_ = message;
+    if (level == sf::LogLevel::Error) pane->errors_.add(message);
 }
 
 void Pane::onDevice(sf::Result result, sf::Device* device, void* user) {
@@ -141,14 +139,14 @@ void Pane::applyShaders() {
     }
     device_->waitIdle();
     error_.clear();
-    lastError_.clear();
+    errors_.last().clear();
     if (demo_->setShaders(*device_, {programs.data(), programs.size()}, format_) ==
         sf::Result::Ok) {
         programs_ = std::move(programs);
     } else {
         error_ = demo_->error();
         if (error_.empty())
-            error_ = "The shader compiled, but the demo can't use it\n" + lastError_;
+            error_ = "The shader compiled, but the demo can't use it\n" + errors_.last();
         error_ += "\n";
     }
 }

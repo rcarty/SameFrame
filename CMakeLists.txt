@@ -244,6 +244,7 @@ add_library(sameframe_demos STATIC
   app/demo.h
   app/environment.cpp
   app/environment.h
+  app/error_log.h
   app/file_watch.cpp
   app/file_watch.h
   app/files.cpp
@@ -592,6 +593,11 @@ add_executable(layout_test tests/layout_test.cpp)
 target_link_libraries(layout_test PRIVATE sameframe_demos)
 sameframe_options(layout_test)
 add_test(NAME layout COMMAND layout_test)
+
+add_executable(error_log_test tests/error_log_test.cpp)
+target_link_libraries(error_log_test PRIVATE sameframe_demos)
+sameframe_options(error_log_test)
+add_test(NAME error_log COMMAND error_log_test)
 
 add_executable(shader_program_test tests/shader_program_test.cpp)
 target_link_libraries(shader_program_test PRIVATE sameframe_shader)

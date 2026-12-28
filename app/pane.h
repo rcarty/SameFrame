@@ -6,6 +6,7 @@
 #include <vector>
 
 #include "demo.h"
+#include "error_log.h"
 #include "gpu_timer.h"
 #include "layout.h"
 #include "live_shader.h"
@@ -77,10 +78,10 @@ public:
     // false if it's still drawing an older shader, or nothing
     bool isCurrent() const;
     // the last thing its device complained about
-    std::string& lastError() { return lastError_; }
+    std::string& lastError() { return errors_.last(); }
     double cpuMilliseconds() const { return cpuMilliseconds_; }
     const GpuTimer& gpuTimer() const { return timer_; }
-    bool sawError() const { return sawError_; }
+    bool sawError() const { return errors_.any(); }
 
 private:
     static void onLog(sameframe::LogLevel level, const char* message, void* user);
@@ -105,7 +106,7 @@ private:
     std::vector<LiveShader> shaders_;
     std::vector<sameframe::ShaderProgram> programs_;
     std::string error_;
-    std::string lastError_;
+    ErrorLog errors_;
     UiRenderer ui_;
     GpuTimer timer_;
     OffscreenTarget offscreen_;
@@ -125,5 +126,4 @@ private:
     uint32_t demoHeight_ = 0;
     bool ownsWindow_ = false;
     bool drawn_ = false;
-    bool sawError_ = false;
 };
