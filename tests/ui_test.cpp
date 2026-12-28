@@ -165,6 +165,48 @@ void testReload(sf::Backend backend, const std::string& shaderDir) {
     std::filesystem::remove_all(folder, error);
 }
 
+// fixing only the file with the mistake is enough, even if the shader has never compiled
+void testBrokenImport(sf::Backend backend, const std::string& shaderDir) {
+    const std::filesystem::path folder = std::filesystem::temp_directory_path() /
+                                         (std::string("sameframe-import-") + backendName(backend));
+    std::error_code error;
+    std::filesystem::create_directories(folder / "parts", error);
+    std::filesystem::create_directories(folder / "own", error);
+    std::filesystem::copy_file(shaderDir + "/ui.slang", folder / "ui.slang",
+                               std::filesystem::copy_options::overwrite_existing, error);
+    const char* const broken = "public static const float kGreen = oops;\n";
+    write(folder / "shared.slang", broken);
+    write(folder / "live.slang", kShader);
+    write(folder / "own" / "mine.slang", kShader);
+
+    sf::ShaderCompiler compiler(folder.string());
+    LiveShader shader;
+    LiveShader mine;
+    check(!shader.load(compiler, backend, "live") && shader.isBroken(), "starts broken");
+    check(!mine.load(compiler, backend, (folder / "own" / "mine.slang").string().c_str()),
+          "a shader in another folder starts broken");
+    check(!shader.update(compiler), "nothing was saved yet");
+    write(folder / "shared.slang", kShared);
+    check(shader.update(compiler) && !shader.isBroken(), "fixing an import is noticed");
+    check(mine.update(compiler), "fixing an import in the shared folder is noticed");
+
+    write(folder / "extra.slang", broken);
+    write(folder / "live.slang", "import extra;\n" + kShader);
+    check(!shader.update(compiler) && shader.isBroken(), "a new import is broken");
+    write(folder / "extra.slang", "public static const float kExtra = 1.0;\n");
+    check(shader.update(compiler) && !shader.isBroken(), "fixing a new import is noticed");
+
+    // Slang is fine with this one, but params can't hold a matrix
+    std::string included = "#include \"parts/size.slang\"\n" + kShader;
+    included.replace(included.find("float size;"), 11, "float size; Size other;");
+    write(folder / "parts" / "size.slang", "typedef float4x4 Size;\n");
+    write(folder / "live.slang", included);
+    check(!shader.update(compiler) && shader.isBroken(), "a bad param is reported");
+    write(folder / "parts" / "size.slang", "typedef float Size;\n");
+    check(shader.update(compiler) && !shader.isBroken(), "fixing an included file is noticed");
+    std::filesystem::remove_all(folder, error);
+}
+
 void drawPanel(ShaderParams& params) {
     ImGui::SetNextWindowPos({20, 20});
     ImGui::SetNextWindowSize({300, 200});
@@ -318,6 +360,7 @@ int main(int argc, char** argv) {
     std::printf("%s on %s\n", backendName(desc.backend), created.device->caps().adapterName);
     testNames();
     testReload(desc.backend, argv[1]);
+    testBrokenImport(desc.backend, argv[1]);
     testDraw(*created.device, argv[1]);
     sf::destroyDevice(created.device);
     return failures == 0 ? 0 : 1;

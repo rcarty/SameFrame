@@ -20,6 +20,8 @@ std::string ShaderCompiler::path(const char* name) const {
     return impl_->directory + "/" + name + ".program";
 }
 
+std::vector<std::string> ShaderCompiler::nearbyFiles(const char* /*name*/) const { return {}; }
+
 std::string ShaderCompiler::version() { return {}; }
 
 bool ShaderCompiler::compile(Backend /*backend*/, const char* name, ShaderProgram* out,

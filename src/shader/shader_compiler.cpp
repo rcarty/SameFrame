@@ -8,6 +8,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <system_error>
 #include <utility>
 
 #include "shader/shader_text.h"
@@ -463,6 +464,20 @@ std::string ShaderCompiler::path(const char* name) const {
     return isFile(name) ? name : impl_->directory + "/" + name + ".slang";
 }
 
+std::vector<std::string> ShaderCompiler::nearbyFiles(const char* name) const {
+    std::vector<std::string> folders = {impl_->directory};
+    if (isFile(name)) folders.push_back(folderOf(name));
+    std::vector<std::string> files;
+    for (const std::string& folder : folders) {
+        std::error_code error;
+        std::filesystem::directory_iterator file(folder, error);
+        for (; !error && file != std::filesystem::directory_iterator(); file.increment(error)) {
+            if (isFile(file->path().string())) files.push_back(file->path().string());
+        }
+    }
+    return files;
+}
+
 std::string ShaderCompiler::version() { return spGetBuildTagString(); }
 
 bool ShaderCompiler::compile(Backend backend, const char* name, ShaderProgram* out,
@@ -534,6 +549,12 @@ bool ShaderCompiler::compile(Backend backend, const char* name, ShaderProgram* o
     append(messages, diagnostics);
     if (!module) return false;
 
+    ShaderProgram program;
+    for (SlangInt32 i = 0; i < module->getDependencyFileCount(); ++i) {
+        program.files.emplace_back(module->getDependencyFilePath(i));
+    }
+    out->files = program.files;
+
     std::vector<Slang::ComPtr<slang::IEntryPoint>> entries(module->getDefinedEntryPointCount());
     std::vector<slang::IComponentType*> parts = {module};
     for (size_t i = 0; i < entries.size(); ++i) {
@@ -553,7 +574,6 @@ bool ShaderCompiler::compile(Backend backend, const char* name, ShaderProgram* o
     append(messages, diagnostics);
     if (SLANG_FAILED(result)) return false;
 
-    ShaderProgram program;
     if (!readLayout(linked->getLayout(), backend, &program, messages)) return false;
     for (size_t i = 0; i < program.entryPoints.size(); ++i) {
         Slang::ComPtr<slang::IBlob> code;
@@ -574,9 +594,6 @@ bool ShaderCompiler::compile(Backend backend, const char* name, ShaderProgram* o
     if (program.bindless && isBasic) {
         return fail(messages, name,
                     "this backend has no bindless, so keep handles inside #if BINDLESS");
-    }
-    for (SlangInt32 i = 0; i < module->getDependencyFileCount(); ++i) {
-        program.files.emplace_back(module->getDependencyFilePath(i));
     }
     if (!findFiles(folder, &program, messages)) return false;
     *out = std::move(program);

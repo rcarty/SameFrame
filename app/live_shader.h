@@ -1,6 +1,7 @@
 #pragma once
 
 #include <string>
+#include <vector>
 
 #include "file_watch.h"
 #include "shader/shader_compiler.h"
@@ -26,5 +27,6 @@ private:
     sameframe::ShaderProgram program_;
     std::string messages_;
     bool broken_ = false;
+    std::vector<std::string> paths_;
     FileWatch files_;
 };
