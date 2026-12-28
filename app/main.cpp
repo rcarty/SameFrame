@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <chrono>
 #include <cstdio>
 #include <filesystem>
 #include <memory>
@@ -37,6 +38,8 @@ namespace sf = sameframe;
 namespace {
 
 constexpr uint32_t kTimedFrames = 200;
+// looking at the files takes a while, so not on every frame
+constexpr std::chrono::milliseconds kShaderCheckEvery{250};
 
 bool createPanes(const Options& options, sf::ShaderCompiler& compiler, Panes* out) {
     std::vector<sf::Backend> backends = options.backends;
@@ -442,6 +445,7 @@ bool drawFrame(App& app, const Panes& panes) {
 bool runLoop(App& app, const Panes& panes, const Options& options, sf::ShaderCompiler& compiler) {
     uint32_t drawn = 0;
     bool checked = false;
+    std::chrono::steady_clock::time_point nextShaderCheck;
     while (app.running && (options.frames == 0 || drawn < options.frames)) {
         SDL_Event event;
         while (SDL_PollEvent(&event)) handleEvent(app, event);
@@ -463,7 +467,11 @@ bool runLoop(App& app, const Panes& panes, const Options& options, sf::ShaderCom
             startDemo(app, panes, app.nextDemo);
             app.nextDemo.clear();
         }
-        for (const auto& pane : panes) pane->updateShaders();
+        const auto now = std::chrono::steady_clock::now();
+        if (now >= nextShaderCheck) {
+            for (const auto& pane : panes) pane->updateShaders();
+            nextShaderCheck = now + kShaderCheckEvery;
+        }
         for (const auto& pane : panes) {
             if (pane->programs().count == 0) continue;
             app.params.reset(pane->programs());
