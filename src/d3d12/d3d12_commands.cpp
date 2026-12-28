@@ -446,6 +446,7 @@ void D3D12CommandList::setPipeline(PipelineHandle pipeline) {
         return;
     }
     cmd_->SetGraphicsRootSignature(found->root);
+    if (found->mesh) return;
     cmd_->IASetPrimitiveTopology(found->topology);
     vertexBuffersChanged_ = true;
 }
@@ -588,6 +589,35 @@ void D3D12CommandList::drawIndexedIndirectCount(BufferHandle args, uint64_t offs
     const D3D12Buffer* counts = buffer(count, "drawIndexedIndirectCount()");
     if (!source || !counts) return;
     cmd_->ExecuteIndirect(device_.drawIndexedSignature.Get(), maxDraws, source->resource, offset,
+                          counts->resource, countOffset);
+}
+
+bool D3D12CommandList::requireMesh(const char* call) {
+    if (!require(State::RenderPass, call)) return false;
+    if (device_.drawMeshSignature) return true;
+    error("drawing meshlets needs Feature::MeshShader");
+    return false;
+}
+
+void D3D12CommandList::drawMesh(const DispatchArgs& args) {
+    if (requireMesh("drawMesh()")) cmd_->DispatchMesh(args.x, args.y, args.z);
+}
+
+void D3D12CommandList::drawMeshIndirect(BufferHandle args, uint64_t offset, uint32_t drawCount) {
+    if (!requireMesh("drawMeshIndirect()")) return;
+    const D3D12Buffer* source = buffer(args, "drawMeshIndirect()");
+    if (!source) return;
+    cmd_->ExecuteIndirect(device_.drawMeshSignature.Get(), drawCount, source->resource, offset,
+                          nullptr, 0);
+}
+
+void D3D12CommandList::drawMeshIndirectCount(BufferHandle args, uint64_t offset, BufferHandle count,
+                                             uint64_t countOffset, uint32_t maxDraws) {
+    if (!requireMesh("drawMeshIndirectCount()")) return;
+    const D3D12Buffer* source = buffer(args, "drawMeshIndirectCount()");
+    const D3D12Buffer* counts = buffer(count, "drawMeshIndirectCount()");
+    if (!source || !counts) return;
+    cmd_->ExecuteIndirect(device_.drawMeshSignature.Get(), maxDraws, source->resource, offset,
                           counts->resource, countOffset);
 }
 

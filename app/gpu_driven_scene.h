@@ -4,6 +4,8 @@
 #include <memory>
 #include <vector>
 
+#include "meshlets.h"
+
 constexpr uint32_t kRingMeshes = 9;  // eight rocks, then the planet
 constexpr uint32_t kRingLods = 5;
 constexpr uint32_t kRingBands = 64;
@@ -36,6 +38,12 @@ struct RingMesh {
     uint32_t firstInstance = 0;  // room for every object with this mesh
 };
 
+// which of the scene's meshlets a mesh has
+struct RingMeshlets {
+    uint32_t first = 0;
+    uint32_t count = 0;
+};
+
 struct RingTexture {
     std::vector<uint8_t> pixels;  // sRGB colour with height in alpha, one mip after another
     float tint[4] = {1.0f, 1.0f, 1.0f, 1.0f};
@@ -45,6 +53,8 @@ struct RingScene {
     std::vector<RingVertex> vertices;
     std::vector<uint32_t> indices;
     std::vector<RingMesh> meshes;  // kRingLods for each mesh, finest first
+    Meshlets meshlets;
+    std::vector<RingMeshlets> meshletsOf;  // for each of the meshes
     std::vector<RingObject> objects;
     std::vector<RingTexture> textures;
     uint32_t mipCount = 0;

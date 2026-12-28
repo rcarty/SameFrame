@@ -632,6 +632,21 @@ void MetalCommandList::drawIndexedIndirectCount(BufferHandle /*args*/, uint64_t 
     error("drawIndexedIndirectCount() needs Feature::DrawIndirectCount");
 }
 
+void MetalCommandList::drawMesh(const DispatchArgs& /*args*/) {
+    error("Metal has no mesh shaders yet");
+}
+
+void MetalCommandList::drawMeshIndirect(BufferHandle /*args*/, uint64_t /*offset*/,
+                                        uint32_t /*drawCount*/) {
+    error("Metal has no mesh shaders yet");
+}
+
+void MetalCommandList::drawMeshIndirectCount(BufferHandle /*args*/, uint64_t /*offset*/,
+                                             BufferHandle /*count*/, uint64_t /*countOffset*/,
+                                             uint32_t /*maxDraws*/) {
+    error("Metal has no mesh shaders yet");
+}
+
 TransientAlloc MetalCommandList::allocTransient(uint64_t size, uint32_t alignment) {
     return device_.allocTransient(size, alignment);
 }

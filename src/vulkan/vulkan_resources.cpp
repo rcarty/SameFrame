@@ -527,25 +527,39 @@ Result VulkanDevice::createRenderPipeline(const RenderPipelineDesc& desc, Pipeli
         log(LogLevel::Error, "pipeline \"%s\" has too many colour targets", desc.name);
         return Result::InvalidArgument;
     }
+    const bool hasMesh = desc.mesh.code.count > 0;
+    if (hasMesh && !hasAny(caps_.features, Feature::MeshShader)) {
+        log(LogLevel::Error, "pipeline \"%s\" needs Feature::MeshShader", desc.name);
+        return Result::Unsupported;
+    }
     VulkanPipeline pipeline;
     pipeline.bindPoint = VK_PIPELINE_BIND_POINT_GRAPHICS;
-    pipeline.pushConstantStages = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT;
     pipeline.bindless = desc.layout.bindless;
 
-    VkPipelineShaderStageCreateInfo stages[2] = {};
-    uint32_t stageCount = 1;
-    stages[0].sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
-    stages[0].stage = VK_SHADER_STAGE_VERTEX_BIT;
-    stages[0].pName = desc.vertex.entryPoint;
+    struct Stage {
+        const ShaderCode& shader;
+        VkShaderStageFlagBits bit;
+        bool used;
+    };
+    const Stage wanted[] = {
+        {desc.vertex, VK_SHADER_STAGE_VERTEX_BIT, !hasMesh},
+        {desc.task, VK_SHADER_STAGE_TASK_BIT_EXT, hasMesh && desc.task.code.count > 0},
+        {desc.mesh, VK_SHADER_STAGE_MESH_BIT_EXT, hasMesh},
+        {desc.fragment, VK_SHADER_STAGE_FRAGMENT_BIT, desc.fragment.code.count > 0}};
+    for (const Stage& stage : wanted) {
+        if (stage.used) pipeline.pushConstantStages |= stage.bit;
+    }
+    VkPipelineShaderStageCreateInfo stages[3] = {};
+    uint32_t stageCount = 0;
     Result result =
         createPipelineLayout(desc.layout, pipeline.pushConstantStages, &pipeline.layout);
-    if (result == Result::Ok) result = createShaderModule(desc.vertex, &stages[0].module);
-    if (result == Result::Ok && desc.fragment.code.count > 0) {
-        stageCount = 2;
-        stages[1].sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
-        stages[1].stage = VK_SHADER_STAGE_FRAGMENT_BIT;
-        stages[1].pName = desc.fragment.entryPoint;
-        result = createShaderModule(desc.fragment, &stages[1].module);
+    for (const Stage& stage : wanted) {
+        if (!stage.used || result != Result::Ok) continue;
+        VkPipelineShaderStageCreateInfo& info = stages[stageCount++];
+        info.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
+        info.stage = stage.bit;
+        info.pName = stage.shader.entryPoint;
+        result = createShaderModule(stage.shader, &info.module);
     }
 
     std::vector<VkVertexInputBindingDescription> vertexBindings;
@@ -628,8 +642,8 @@ Result VulkanDevice::createRenderPipeline(const RenderPipelineDesc& desc, Pipeli
         info.pNext = &rendering;
         info.stageCount = stageCount;
         info.pStages = stages;
-        info.pVertexInputState = &vertexInput;
-        info.pInputAssemblyState = &assembly;
+        info.pVertexInputState = hasMesh ? nullptr : &vertexInput;
+        info.pInputAssemblyState = hasMesh ? nullptr : &assembly;
         info.pViewportState = &viewport;
         info.pRasterizationState = &raster;
         info.pMultisampleState = &multisample;

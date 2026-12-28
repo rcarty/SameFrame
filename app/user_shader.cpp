@@ -120,6 +120,9 @@ std::string UserShader::checkProgram(const sf::ShaderProgram& program, const sf:
                "It can have several compute shaders, but only one fragment and one vertex shader.";
     }
     if (program.pushConstantBytes > 0) return "Put the constant buffer in a ParameterBlock.";
+    if (program.find(sf::ShaderStage::Mesh) || program.find(sf::ShaderStage::Task)) {
+        return "Shaders of your own can't use mesh shaders yet.";
+    }
     if (program.bindless) return "Shaders of your own can't use bindless handles yet.";
     if (program.groups.size() > sf::kMaxBindGroups) return "There are too many ParameterBlocks.";
     uint32_t outputs = 0;

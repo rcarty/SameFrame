@@ -137,6 +137,7 @@ struct D3D12Pipeline {
     ID3D12PipelineState* state = nullptr;
     ID3D12RootSignature* root = nullptr;
     bool compute = false;
+    bool mesh = false;
     D3D_PRIMITIVE_TOPOLOGY topology = D3D_PRIMITIVE_TOPOLOGY_UNDEFINED;
     uint32_t vertexBufferCount = 0;
     uint32_t strides[kMaxVertexBuffers] = {};
@@ -248,6 +249,10 @@ public:
     void drawIndexedIndirect(BufferHandle args, uint64_t offset, uint32_t drawCount) override;
     void drawIndexedIndirectCount(BufferHandle args, uint64_t offset, BufferHandle count,
                                   uint64_t countOffset, uint32_t maxDraws) override;
+    void drawMesh(const DispatchArgs& args) override;
+    void drawMeshIndirect(BufferHandle args, uint64_t offset, uint32_t drawCount) override;
+    void drawMeshIndirectCount(BufferHandle args, uint64_t offset, BufferHandle count,
+                               uint64_t countOffset, uint32_t maxDraws) override;
     TransientAlloc allocTransient(uint64_t size, uint32_t alignment) override;
     void pushDebugGroup(const char* name) override;
     void popDebugGroup() override;
@@ -270,6 +275,7 @@ private:
     void waitForAccelStructs(bool built);
     void resolveTargets();
     bool prepareDraw(const char* call);
+    bool requireMesh(const char* call);
 
     D3D12Device& device_;
     ComPtr<ID3D12CommandAllocator> allocator_;
@@ -349,6 +355,7 @@ public:
     ComPtr<ID3D12Device10> device;
     ComPtr<ID3D12CommandSignature> dispatchSignature;
     ComPtr<ID3D12CommandSignature> drawIndexedSignature;
+    ComPtr<ID3D12CommandSignature> drawMeshSignature;  // null without Feature::MeshShader
     DescriptorHeap resourceHeap;
     DescriptorHeap samplerHeap;
     DescriptorHeap rtvHeap;

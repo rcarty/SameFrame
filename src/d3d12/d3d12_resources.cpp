@@ -1,5 +1,6 @@
 #include <algorithm>
 #include <cstring>
+#include <iterator>
 
 #include "d3d12/d3d12_internal.h"
 
@@ -95,6 +96,53 @@ bool isDxil(const ShaderCode& shader) {
 
 D3D12_SHADER_BYTECODE bytecode(const ShaderCode& shader) {
     return {shader.code.data, shader.code.count};
+}
+
+// one entry of a pipeline state stream, which D3D12 wants padded
+#pragma warning(push)
+#pragma warning(disable : 4324)
+template <D3D12_PIPELINE_STATE_SUBOBJECT_TYPE Type, typename T>
+struct alignas(void*) Subobject {
+    D3D12_PIPELINE_STATE_SUBOBJECT_TYPE type = Type;
+    T value = {};
+};
+
+struct MeshPipelineStream {
+    Subobject<D3D12_PIPELINE_STATE_SUBOBJECT_TYPE_ROOT_SIGNATURE, ID3D12RootSignature*> root;
+    Subobject<D3D12_PIPELINE_STATE_SUBOBJECT_TYPE_AS, D3D12_SHADER_BYTECODE> task;
+    Subobject<D3D12_PIPELINE_STATE_SUBOBJECT_TYPE_MS, D3D12_SHADER_BYTECODE> mesh;
+    Subobject<D3D12_PIPELINE_STATE_SUBOBJECT_TYPE_PS, D3D12_SHADER_BYTECODE> fragment;
+    Subobject<D3D12_PIPELINE_STATE_SUBOBJECT_TYPE_BLEND, D3D12_BLEND_DESC> blend;
+    Subobject<D3D12_PIPELINE_STATE_SUBOBJECT_TYPE_SAMPLE_MASK, UINT> sampleMask;
+    Subobject<D3D12_PIPELINE_STATE_SUBOBJECT_TYPE_RASTERIZER, D3D12_RASTERIZER_DESC> raster;
+    Subobject<D3D12_PIPELINE_STATE_SUBOBJECT_TYPE_DEPTH_STENCIL, D3D12_DEPTH_STENCIL_DESC> depth;
+    Subobject<D3D12_PIPELINE_STATE_SUBOBJECT_TYPE_RENDER_TARGET_FORMATS, D3D12_RT_FORMAT_ARRAY>
+        colorFormats;
+    Subobject<D3D12_PIPELINE_STATE_SUBOBJECT_TYPE_DEPTH_STENCIL_FORMAT, DXGI_FORMAT> depthFormat;
+    Subobject<D3D12_PIPELINE_STATE_SUBOBJECT_TYPE_SAMPLE_DESC, DXGI_SAMPLE_DESC> samples;
+};
+#pragma warning(pop)
+
+// everything but the task and mesh shaders is the same as for a vertex shader
+HRESULT createMeshPipeline(ID3D12Device10* device, const RenderPipelineDesc& desc,
+                           const D3D12_GRAPHICS_PIPELINE_STATE_DESC& info,
+                           ID3D12PipelineState** out) {
+    MeshPipelineStream stream;
+    stream.root.value = info.pRootSignature;
+    stream.task.value = bytecode(desc.task);
+    stream.mesh.value = bytecode(desc.mesh);
+    stream.fragment.value = info.PS;
+    stream.blend.value = info.BlendState;
+    stream.sampleMask.value = info.SampleMask;
+    stream.raster.value = info.RasterizerState;
+    stream.depth.value = info.DepthStencilState;
+    stream.colorFormats.value.NumRenderTargets = info.NumRenderTargets;
+    std::copy(std::begin(info.RTVFormats), std::end(info.RTVFormats),
+              stream.colorFormats.value.RTFormats);
+    stream.depthFormat.value = info.DSVFormat;
+    stream.samples.value = info.SampleDesc;
+    const D3D12_PIPELINE_STATE_STREAM_DESC streamDesc = {sizeof(stream), &stream};
+    return device->CreatePipelineState(&streamDesc, IID_PPV_ARGS(out));
 }
 
 }
@@ -615,8 +663,15 @@ Result D3D12Device::createRenderPipeline(const RenderPipelineDesc& desc, Pipelin
             desc.name);
         return Result::InvalidArgument;
     }
+    const bool hasMesh = desc.mesh.code.count > 0;
+    if (hasMesh && !hasAny(caps_.features, Feature::MeshShader)) {
+        log(LogLevel::Error, "pipeline \"%s\" needs Feature::MeshShader", desc.name);
+        return Result::Unsupported;
+    }
+    const bool hasTask = desc.task.code.count > 0;
     const bool hasFragment = desc.fragment.code.count > 0;
-    if (!isDxil(desc.vertex) || (hasFragment && !isDxil(desc.fragment))) {
+    if (!isDxil(hasMesh ? desc.mesh : desc.vertex) || (hasTask && !isDxil(desc.task)) ||
+        (hasFragment && !isDxil(desc.fragment))) {
         log(LogLevel::Error, "pipeline \"%s\" has a shader that isn't DXIL", desc.name);
         return Result::InvalidArgument;
     }
@@ -643,6 +698,7 @@ Result D3D12Device::createRenderPipeline(const RenderPipelineDesc& desc, Pipelin
     D3D12Pipeline pipeline;
     const TopologyInfo topology = toD3D12(desc.topology);
     pipeline.topology = topology.topology;
+    pipeline.mesh = hasMesh;
     pipeline.vertexBufferCount = static_cast<uint32_t>(desc.vertexBuffers.count);
     for (size_t i = 0; i < desc.vertexBuffers.count; ++i) {
         pipeline.strides[i] = desc.vertexBuffers[i].stride;
@@ -681,7 +737,8 @@ Result D3D12Device::createRenderPipeline(const RenderPipelineDesc& desc, Pipelin
     }
     info.SampleDesc.Count = desc.sampleCount;
     const HRESULT created =
-        device->CreateGraphicsPipelineState(&info, IID_PPV_ARGS(&pipeline.state));
+        hasMesh ? createMeshPipeline(device.Get(), desc, info, &pipeline.state)
+                : device->CreateGraphicsPipelineState(&info, IID_PPV_ARGS(&pipeline.state));
     return addPipeline(pipeline, created, desc.name, out);
 }
 

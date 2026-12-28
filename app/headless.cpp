@@ -11,6 +11,8 @@ sf::Result HeadlessDemo::init(sf::Device& device, Demo& demo, sf::ShaderCompiler
                               uint32_t width, uint32_t height) {
     demo_ = &demo;
     messages_.clear();
+    sf::Result result = demo.init(device);
+    if (result != sf::Result::Ok) return result;
     for (const char* name : demo.shaders()) {
         sf::ShaderProgram program;
         std::string messages;
@@ -21,8 +23,7 @@ sf::Result HeadlessDemo::init(sf::Device& device, Demo& demo, sf::ShaderCompiler
         programs_.push_back(std::move(program));
     }
     constexpr sf::Format kFormat = sf::Format::RGBA8Unorm;
-    sf::Result result = target_.resize(device, kFormat, width, height);
-    if (result == sf::Result::Ok) result = demo.init(device);
+    result = target_.resize(device, kFormat, width, height);
     if (result == sf::Result::Ok) {
         result = demo.setShaders(device, {programs_.data(), programs_.size()}, kFormat);
         if (!demo.error().empty()) std::fprintf(stderr, "%s\n", demo.error().c_str());

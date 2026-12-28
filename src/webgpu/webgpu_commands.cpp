@@ -341,6 +341,21 @@ void WebgpuCommandList::drawIndexedIndirectCount(BufferHandle args, uint64_t off
                                                   countOffset);
 }
 
+void WebgpuCommandList::drawMesh(const DispatchArgs& /*args*/) {
+    error("WebGPU has no mesh shaders");
+}
+
+void WebgpuCommandList::drawMeshIndirect(BufferHandle /*args*/, uint64_t /*offset*/,
+                                         uint32_t /*drawCount*/) {
+    error("WebGPU has no mesh shaders");
+}
+
+void WebgpuCommandList::drawMeshIndirectCount(BufferHandle /*args*/, uint64_t /*offset*/,
+                                              BufferHandle /*count*/, uint64_t /*countOffset*/,
+                                              uint32_t /*maxDraws*/) {
+    error("WebGPU has no mesh shaders");
+}
+
 TransientAlloc WebgpuCommandList::allocTransient(uint64_t size, uint32_t alignment) {
     // uploads work in whole words
     size = (size + 3) / 4 * 4;

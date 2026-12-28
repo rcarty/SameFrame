@@ -176,7 +176,7 @@ void VulkanCommandList::waitForAccelStructs(bool built) {
     constexpr VkPipelineStageFlags2 kBuild =
         VK_PIPELINE_STAGE_2_ACCELERATION_STRUCTURE_BUILD_BIT_KHR;
     constexpr VkPipelineStageFlags2 kShaders = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT |
-                                               VK_PIPELINE_STAGE_2_VERTEX_SHADER_BIT |
+                                               VK_PIPELINE_STAGE_2_PRE_RASTERIZATION_SHADERS_BIT |
                                                VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT;
     constexpr VkAccessFlags2 kRead = VK_ACCESS_2_ACCELERATION_STRUCTURE_READ_BIT_KHR;
     constexpr VkAccessFlags2 kWrite = VK_ACCESS_2_ACCELERATION_STRUCTURE_WRITE_BIT_KHR;
@@ -546,6 +546,39 @@ void VulkanCommandList::drawIndexedIndirectCount(BufferHandle args, uint64_t off
     if (!source || !counts) return;
     device_.vk.vkCmdDrawIndexedIndirectCount(cmd_, source, offset, counts, countOffset, maxDraws,
                                              sizeof(DrawIndexedArgs));
+}
+
+bool VulkanCommandList::requireMesh(const char* call) {
+    if (!require(State::RenderPass, call)) return false;
+    if (hasAny(device_.caps().features, Feature::MeshShader)) return true;
+    error("drawing meshlets needs Feature::MeshShader");
+    return false;
+}
+
+void VulkanCommandList::drawMesh(const DispatchArgs& args) {
+    if (requireMesh("drawMesh()")) device_.vk.vkCmdDrawMeshTasksEXT(cmd_, args.x, args.y, args.z);
+}
+
+void VulkanCommandList::drawMeshIndirect(BufferHandle args, uint64_t offset, uint32_t drawCount) {
+    if (!requireMesh("drawMeshIndirect()")) return;
+    VkBuffer source = buffer(args, "drawMeshIndirect()");
+    if (!source) return;
+    device_.vk.vkCmdDrawMeshTasksIndirectEXT(cmd_, source, offset, drawCount, sizeof(DispatchArgs));
+}
+
+void VulkanCommandList::drawMeshIndirectCount(BufferHandle args, uint64_t offset,
+                                              BufferHandle count, uint64_t countOffset,
+                                              uint32_t maxDraws) {
+    if (!requireMesh("drawMeshIndirectCount()")) return;
+    if (!hasAny(device_.caps().features, Feature::DrawIndirectCount)) {
+        error("drawMeshIndirectCount() needs Feature::DrawIndirectCount");
+        return;
+    }
+    VkBuffer source = buffer(args, "drawMeshIndirectCount()");
+    VkBuffer counts = buffer(count, "drawMeshIndirectCount()");
+    if (!source || !counts) return;
+    device_.vk.vkCmdDrawMeshTasksIndirectCountEXT(cmd_, source, offset, counts, countOffset,
+                                                  maxDraws, sizeof(DispatchArgs));
 }
 
 TransientAlloc VulkanCommandList::allocTransient(uint64_t size, uint32_t alignment) {

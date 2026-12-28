@@ -10,14 +10,6 @@ struct Params
     [Range(0, 1, 0)] uint freeze;
 };
 
-struct Bucket
-{
-    uint indexCount;
-    uint firstIndex;
-    int baseVertex;
-    uint firstInstance;
-};
-
 struct DrawArgs
 {
     uint indexCount;
@@ -59,49 +51,6 @@ void resetMain(uint3 id : SV_DispatchThreadID)
     if (id.x < kBuckets * 2) culling.draws[id.x].instanceCount = 0;
 }
 
-bool inView(float3 view, float radius)
-{
-    float4 sides = culling.frame.sides;
-    float depth = -view.z;
-    return depth + radius > culling.frame.projection.z &&
-           abs(view.x) * sides.x - depth * sides.y < radius &&
-           abs(view.y) * sides.z - depth * sides.w < radius;
-}
-
-// the edges of a sphere on one axis of the screen, https://jcgt.org/published/0002/02/05/
-float2 sphereBounds(float side, float depth, float radius)
-{
-    float t = sqrt(side * side + depth * depth - radius * radius);
-    return float2((t * side - radius * depth) / (t * depth + radius * side),
-                  (t * side + radius * depth) / (t * depth - radius * side));
-}
-
-bool isHidden(float3 view, float radius)
-{
-    float depth = -view.z;
-    float near = culling.frame.projection.z;
-    // too close to have edges
-    if (depth - radius <= near) return false;
-    uint4 screen = culling.frame.screen;
-    float2 size = float2(screen.xy);
-    float2 x = sphereBounds(view.x, depth, radius) * culling.frame.projection.x;
-    float2 y = sphereBounds(view.y, depth, radius) * culling.frame.projection.y;
-    float2 low = clamp(float2(x.x, -y.y) * 0.5 + 0.5, 0, 1) * size;
-    float2 high = clamp(float2(x.y, -y.x) * 0.5 + 0.5, 0, 1) * size;
-
-    // the level where four texels cover it, and level 0 is half size
-    float widest = max(max(high.x - low.x, high.y - low.y), 1);
-    uint level = min(uint(max(ceil(log2(widest)) - 1, 0)), screen.z - 1);
-    uint4 info = culling.frame.levels[level];
-    uint2 last = info.yz - 1;
-    uint2 a = min(uint2(low) >> (level + 1), last);
-    uint2 b = min(uint2(high) >> (level + 1), last);
-    float farthest = min(min(culling.pyramid[info.x + a.y * info.y + a.x], culling.pyramid[info.x + a.y * info.y + b.x]),
-                         min(culling.pyramid[info.x + b.y * info.y + a.x], culling.pyramid[info.x + b.y * info.y + b.x]));
-    // depth is reversed, so farther away is smaller
-    return near / (depth - radius) < farthest;
-}
-
 // pass 0 takes what was visible last frame, and pass 1 adds what has come into view since
 [shader("compute")]
 [numthreads(64, 1, 1)]
@@ -114,15 +63,13 @@ void cullMain(uint3 id : SV_DispatchThreadID)
     if (push.pass == 0 && !wasSeen) return;
 
     Object object = culling.objects[index];
-    float4 center = float4(objectCenter(object, culling.frame), 1);
-    float3 view = float3(dot(culling.frame.viewRows[0], center), dot(culling.frame.viewRows[1], center),
-                         dot(culling.frame.viewRows[2], center));
+    float3 view = toView(objectCenter(object, culling.frame), culling.frame);
     float radius = object.centerRadius.w;
     float pixels = radius * culling.frame.projection.w / max(-view.z, culling.frame.projection.z);
-    bool visible = inView(view, radius) && pixels >= params.smallestPixels;
+    bool visible = inView(view, radius, culling.frame) && pixels >= params.smallestPixels;
     if (push.pass == 1)
     {
-        if (visible && params.occlusion != 0) visible = !isHidden(view, radius);
+        if (visible && params.occlusion != 0) visible = !isHidden(view, radius, culling.frame, culling.pyramid);
         culling.seen[index] = visible ? 1 : 0;
         if (wasSeen) return;
     }

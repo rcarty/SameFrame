@@ -99,7 +99,7 @@ enum class Feature : uint32_t {
     Timestamps = 1u << 3,
     BlockingWait = 1u << 4,
     RayQuery = 1u << 5,
-    MeshShader = 1u << 6,      // no API yet
+    MeshShader = 1u << 6,
     Atomic64MinMax = 1u << 7,  // storage buffers only
 };
 template <>
@@ -246,6 +246,8 @@ enum class ShaderStage : uint32_t {
     Vertex = 1u << 0,
     Fragment = 1u << 1,
     Compute = 1u << 2,
+    Task = 1u << 3,  // D3D12 calls it an amplification shader
+    Mesh = 1u << 4,
 };
 template <>
 struct IsFlags<ShaderStage> {
@@ -389,6 +391,9 @@ struct ColorTargetState {
 struct RenderPipelineDesc {
     const char* name = "";
     ShaderCode vertex;
+    // instead of vertex and its buffers, with Feature::MeshShader, and task can be left out
+    ShaderCode task;
+    ShaderCode mesh;
     ShaderCode fragment;
     PipelineLayout layout;
     Span<const VertexBufferLayout> vertexBuffers;
@@ -556,6 +561,12 @@ public:
     virtual void drawIndexedIndirect(BufferHandle args, uint64_t offset, uint32_t drawCount) = 0;
     virtual void drawIndexedIndirectCount(BufferHandle args, uint64_t offset, BufferHandle count,
                                           uint64_t countOffset, uint32_t maxDraws) = 0;
+
+    // these start task or mesh workgroups, at most 65535 each way and 4194304 in all
+    virtual void drawMesh(const DispatchArgs& args) = 0;
+    virtual void drawMeshIndirect(BufferHandle args, uint64_t offset, uint32_t drawCount) = 0;
+    virtual void drawMeshIndirectCount(BufferHandle args, uint64_t offset, BufferHandle count,
+                                       uint64_t countOffset, uint32_t maxDraws) = 0;
 
     // cpu is null when the frame's memory runs out
     virtual TransientAlloc allocTransient(uint64_t size,

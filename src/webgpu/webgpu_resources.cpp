@@ -487,6 +487,10 @@ Result WebgpuDevice::createComputePipeline(const ComputePipelineDesc& desc, Pipe
 
 Result WebgpuDevice::createRenderPipeline(const RenderPipelineDesc& desc, PipelineHandle* out) {
     *out = {};
+    if (desc.mesh.code.count > 0) {
+        log(LogLevel::Error, "pipeline \"%s\" needs Feature::MeshShader", desc.name);
+        return Result::Unsupported;
+    }
     if (desc.colorTargets.count > kMaxColorTargets) {
         log(LogLevel::Error, "pipeline \"%s\" has too many colour targets", desc.name);
         return Result::InvalidArgument;

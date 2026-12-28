@@ -271,6 +271,8 @@ add_library(sameframe_demos STATIC
   app/layout.h
   app/live_shader.cpp
   app/live_shader.h
+  app/meshlets.cpp
+  app/meshlets.h
   app/mpm.cpp
   app/mpm.h
   app/mpm_scene.cpp
@@ -445,6 +447,11 @@ sameframe_options(gpu_driven_test)
 add_test(NAME gpu_driven COMMAND gpu_driven_test "${CMAKE_SOURCE_DIR}/shaders")
 set_tests_properties(gpu_driven PROPERTIES SKIP_RETURN_CODE 77)
 
+add_executable(meshlet_test tests/meshlet_test.cpp)
+target_link_libraries(meshlet_test PRIVATE sameframe_demos)
+sameframe_options(meshlet_test)
+add_test(NAME meshlets COMMAND meshlet_test)
+
 add_executable(rhi_test tests/rhi_test.cpp)
 target_link_libraries(rhi_test PRIVATE sameframe_demos)
 sameframe_options(rhi_test)
@@ -515,6 +522,10 @@ add_executable(ray_query_test tests/ray_query_test.cpp tests/gpu_sort/sort_harne
 target_link_libraries(ray_query_test PRIVATE sameframe_demos)
 sameframe_options(ray_query_test)
 
+add_executable(mesh_shader_test tests/mesh_shader_test.cpp tests/gpu_sort/sort_harness.cpp)
+target_link_libraries(mesh_shader_test PRIVATE sameframe_demos)
+sameframe_options(mesh_shader_test)
+
 add_executable(ui_test tests/ui_test.cpp)
 target_link_libraries(ui_test PRIVATE sameframe_demos)
 target_compile_definitions(ui_test PRIVATE SDL_MAIN_HANDLED)
@@ -553,7 +564,7 @@ foreach(backend IN LISTS SAMEFRAME_BACKENDS)
     add_test(NAME ${test}_${backend} COMMAND ${test}_test "${CMAKE_SOURCE_DIR}/shaders" ${backend})
     set_tests_properties(${test}_${backend} PROPERTIES SKIP_RETURN_CODE 77)
   endforeach()
-  foreach(test bindless ray_query)
+  foreach(test bindless ray_query mesh_shader)
     add_test(NAME ${test}_${backend} COMMAND ${test}_test "${CMAKE_SOURCE_DIR}/tests" ${backend})
     set_tests_properties(${test}_${backend} PROPERTIES SKIP_RETURN_CODE 77)
   endforeach()
@@ -565,7 +576,7 @@ endforeach()
 if(APPLE)
   # Metal's own checks, which stop the test when something's wrong
   set_tests_properties(rhi_metal gpu_sort_metal triangle_metal ui_metal bindless_metal
-    ray_query_metal strict_metal strict_broken_metal PROPERTIES ENVIRONMENT MTL_DEBUG_LAYER=1)
+    ray_query_metal mesh_shader_metal strict_metal strict_broken_metal PROPERTIES ENVIRONMENT MTL_DEBUG_LAYER=1)
 endif()
 
 add_executable(access_tracker_test tests/access_tracker_test.cpp)

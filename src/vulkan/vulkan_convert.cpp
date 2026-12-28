@@ -90,7 +90,7 @@ AccessInfo accessInfo(Access access, bool before) {
     constexpr VkAccessFlags2 kShaderWrite =
         VK_ACCESS_2_SHADER_STORAGE_READ_BIT | VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT;
     constexpr VkPipelineStageFlags2 kGraphics =
-        VK_PIPELINE_STAGE_2_VERTEX_SHADER_BIT | VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT;
+        VK_PIPELINE_STAGE_2_PRE_RASTERIZATION_SHADERS_BIT | VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT;
     constexpr VkPipelineStageFlags2 kDepth =
         VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT;
     struct Row {
@@ -176,6 +176,8 @@ VkShaderStageFlags toVulkan(ShaderStage stages) {
     if (hasAny(stages, ShaderStage::Vertex)) flags |= VK_SHADER_STAGE_VERTEX_BIT;
     if (hasAny(stages, ShaderStage::Fragment)) flags |= VK_SHADER_STAGE_FRAGMENT_BIT;
     if (hasAny(stages, ShaderStage::Compute)) flags |= VK_SHADER_STAGE_COMPUTE_BIT;
+    if (hasAny(stages, ShaderStage::Task)) flags |= VK_SHADER_STAGE_TASK_BIT_EXT;
+    if (hasAny(stages, ShaderStage::Mesh)) flags |= VK_SHADER_STAGE_MESH_BIT_EXT;
     return flags;
 }
 

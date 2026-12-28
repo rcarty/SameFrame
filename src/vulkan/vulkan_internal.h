@@ -182,6 +182,10 @@ public:
     void drawIndexedIndirect(BufferHandle args, uint64_t offset, uint32_t drawCount) override;
     void drawIndexedIndirectCount(BufferHandle args, uint64_t offset, BufferHandle count,
                                   uint64_t countOffset, uint32_t maxDraws) override;
+    void drawMesh(const DispatchArgs& args) override;
+    void drawMeshIndirect(BufferHandle args, uint64_t offset, uint32_t drawCount) override;
+    void drawMeshIndirectCount(BufferHandle args, uint64_t offset, BufferHandle count,
+                               uint64_t countOffset, uint32_t maxDraws) override;
     TransientAlloc allocTransient(uint64_t size, uint32_t alignment) override;
     void pushDebugGroup(const char* name) override;
     void popDebugGroup() override;
@@ -190,6 +194,7 @@ private:
     enum class State : uint8_t { Idle, Recording, ComputePass, RenderPass };
 
     bool require(State state, const char* call);
+    bool requireMesh(const char* call);
     void error(const char* message);
     VkBuffer buffer(BufferHandle handle, const char* call);
     void beginTimestamps(const PassTimestamps& timestamps);

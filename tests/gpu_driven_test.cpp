@@ -29,9 +29,14 @@ struct Created {
     sf::Device* device = nullptr;
 };
 
+struct Settings {
+    bool occlusion = true;
+    bool meshShaders = false;
+};
+
 struct Run {
     std::vector<sf::Image> images;
-    std::vector<uint32_t> objects;
+    std::vector<GpuDriven::Stats> stats;
 };
 
 void onLog(sf::LogLevel level, const char* message, void* user) {
@@ -124,8 +129,10 @@ sf::Result drawFrame(sf::Device& device, Demo& demo, const Target& target, uint6
     return result == sf::Result::Ok ? device.waitIdle() : result;
 }
 
-bool runFrames(sf::Device& device, sf::ShaderCompiler& compiler, bool occlusion, Run* out) {
+bool runFrames(sf::Device& device, sf::ShaderCompiler& compiler, const Settings& settings,
+               Run* out) {
     GpuDriven demo(kObjects);
+    sf::Result result = demo.init(device);
     std::vector<sf::ShaderProgram> programs;
     std::vector<std::vector<uint8_t>> params;
     for (const char* name : demo.shaders()) {
@@ -133,19 +140,20 @@ bool runFrames(sf::Device& device, sf::ShaderCompiler& compiler, bool occlusion,
         std::string messages;
         if (!compiler.compile(device.caps().backend, name, &program, &messages)) {
             std::fprintf(stderr, "%s", messages.c_str());
+            demo.shutdown(device);
             return false;
         }
         params.push_back(ShaderParams().pack(program));
         for (const sf::ShaderParam& param : program.params) {
-            if (param.name != "occlusion") continue;
-            const uint32_t value = occlusion ? 1 : 0;
+            if (param.name != "occlusion" && param.name != "meshShaders") continue;
+            const bool on = param.name == "occlusion" ? settings.occlusion : settings.meshShaders;
+            const uint32_t value = on ? 1 : 0;
             std::memcpy(&params.back()[param.offset], &value, sizeof(value));
         }
         programs.push_back(std::move(program));
     }
     Target target;
-    sf::Result result = createTarget(device, &target);
-    if (result == sf::Result::Ok) result = demo.init(device);
+    if (result == sf::Result::Ok) result = createTarget(device, &target);
     if (result == sf::Result::Ok) {
         result =
             demo.setShaders(device, {programs.data(), programs.size()}, sf::Format::RGBA8Unorm);
@@ -155,7 +163,7 @@ bool runFrames(sf::Device& device, sf::ShaderCompiler& compiler, bool occlusion,
     for (uint64_t i = 0; i < kFrames && result == sf::Result::Ok; ++i) {
         result = drawFrame(device, demo, target, i, params, &out->images[i]);
         // the numbers for the frame before
-        if (i > 0) out->objects.push_back(demo.stats().objects);
+        if (i > 0) out->stats.push_back(demo.stats());
     }
     demo.shutdown(device);
     device.destroy(target.readback);
@@ -181,25 +189,56 @@ bool sameImages(const Run& a, const Run& b, const char* what, size_t allowedOver
     return ok;
 }
 
+// everything is still in the picture, from fewer triangles
+bool testMeshShaders(sf::Device& device, sf::ShaderCompiler& compiler, const Run& culled) {
+    const char* name = backendName(device.caps().backend);
+    Run meshes;
+    Run all;
+    if (!runFrames(device, compiler, {true, true}, &meshes) ||
+        !runFrames(device, compiler, {false, true}, &all)) {
+        std::fprintf(stderr, "%s can't run the demo with mesh shaders\n", name);
+        return false;
+    }
+    const std::string start = std::string(name) + " with mesh shaders and ";
+    bool ok = sameImages(culled, meshes, (start + "without").c_str());
+    ok = sameImages(meshes, all, (start + "no occlusion").c_str()) && ok;
+    for (size_t i = 0; i < culled.stats.size(); ++i) {
+        const GpuDriven::Stats& a = culled.stats[i];
+        const GpuDriven::Stats& b = meshes.stats[i];
+        if (a.objects == b.objects && b.triangles > 0 && b.triangles < a.triangles) continue;
+        std::fprintf(stderr, "%s, frame %u: mesh shaders drew %u objects of %u\n", name,
+                     static_cast<unsigned>(i), b.objects, a.objects);
+        ok = false;
+    }
+    std::printf("%s drew %llu triangles with mesh shaders, and %llu without\n", name,
+                static_cast<unsigned long long>(meshes.stats.back().triangles),
+                static_cast<unsigned long long>(culled.stats.back().triangles));
+    return ok;
+}
+
 bool testDevice(sf::Device& device, sf::ShaderCompiler& compiler, Run* first) {
     const char* name = backendName(device.caps().backend);
     Run culled;
     Run all;
-    if (!runFrames(device, compiler, true, &culled) || !runFrames(device, compiler, false, &all)) {
+    if (!runFrames(device, compiler, {true, false}, &culled) ||
+        !runFrames(device, compiler, {false, false}, &all)) {
         std::fprintf(stderr, "%s can't run the demo\n", name);
         return false;
     }
     bool ok = sameImages(culled, all, (std::string(name) + " with and without occlusion").c_str());
-    for (size_t i = 0; i < culled.objects.size(); ++i) {
+    for (size_t i = 0; i < culled.stats.size(); ++i) {
         // nothing has been drawn yet for the first frame's rocks to hide behind
-        const uint32_t most = i == 0 ? all.objects[i] : all.objects[i] - 1;
-        if (culled.objects[i] > 0 && culled.objects[i] <= most) continue;
+        const uint32_t most = i == 0 ? all.stats[i].objects : all.stats[i].objects - 1;
+        if (culled.stats[i].objects > 0 && culled.stats[i].objects <= most) continue;
         std::fprintf(stderr, "%s, frame %u: drew %u objects of %u\n", name,
-                     static_cast<unsigned>(i), culled.objects[i], all.objects[i]);
+                     static_cast<unsigned>(i), culled.stats[i].objects, all.stats[i].objects);
         ok = false;
     }
     std::printf("%s drew %u objects, and %u without occlusion culling\n", name,
-                culled.objects.back(), all.objects.back());
+                culled.stats.back().objects, all.stats.back().objects);
+    if (sf::hasAny(device.caps().features, sf::Feature::MeshShader)) {
+        ok = testMeshShaders(device, compiler, culled) && ok;
+    }
     if (first->images.empty()) {
         *first = std::move(culled);
         return ok;

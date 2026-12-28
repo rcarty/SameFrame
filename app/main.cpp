@@ -472,12 +472,15 @@ bool runLoop(App& app, const Panes& panes, const Options& options, sf::ShaderCom
             for (const auto& pane : panes) pane->updateShaders();
             nextShaderCheck = now + kShaderCheckEvery;
         }
+        // some GPUs use extra shaders, with sliders the others don't have
+        sf::Span<const sf::ShaderProgram> programs;
         for (const auto& pane : panes) {
-            if (pane->programs().count == 0) continue;
-            app.params.reset(pane->programs());
-            if (!checked && !app.params.checkNames(pane->programs())) return false;
+            if (pane->programs().count > programs.count) programs = pane->programs();
+        }
+        if (programs.count > 0) {
+            app.params.reset(programs);
+            if (!checked && !app.params.checkNames(programs)) return false;
             checked = true;
-            break;
         }
         if (!drawFrame(app, panes)) return false;
         ++drawn;

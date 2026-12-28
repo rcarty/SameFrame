@@ -69,8 +69,9 @@ struct FeatureChain {
     VkPhysicalDeviceVulkan13Features v13 = {};
     VkPhysicalDeviceAccelerationStructureFeaturesKHR accel = {};
     VkPhysicalDeviceRayQueryFeaturesKHR rayQuery = {};
+    VkPhysicalDeviceMeshShaderFeaturesEXT mesh = {};
 
-    void link(bool rays) {
+    void link(bool rays, bool meshes) {
         core.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2;
         v11.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_1_FEATURES;
         v12.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES;
@@ -78,6 +79,11 @@ struct FeatureChain {
         core.pNext = &v11;
         v11.pNext = &v12;
         v12.pNext = &v13;
+        if (meshes) {
+            mesh.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MESH_SHADER_FEATURES_EXT;
+            mesh.pNext = core.pNext;
+            core.pNext = &mesh;
+        }
         if (!rays) return;
         accel.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ACCELERATION_STRUCTURE_FEATURES_KHR;
         rayQuery.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_RAY_QUERY_FEATURES_KHR;
@@ -92,7 +98,7 @@ constexpr const char* kRayExtensions[] = {VK_KHR_ACCELERATION_STRUCTURE_EXTENSIO
 
 bool hasRequiredFeatures(VkPhysicalDevice physical) {
     FeatureChain have;
-    have.link(false);
+    have.link(false, false);
     vkGetPhysicalDeviceFeatures2(physical, &have.core);
     return have.v11.shaderDrawParameters && have.v12.timelineSemaphore && have.v12.hostQueryReset &&
            have.v13.dynamicRendering && have.v13.synchronization2 &&
@@ -152,10 +158,20 @@ bool hasRayQuery(VkPhysicalDevice physical) {
         if (!contains(available, name, extensionName)) return false;
     }
     FeatureChain have;
-    have.link(true);
+    have.link(true, false);
     vkGetPhysicalDeviceFeatures2(physical, &have.core);
     return have.v12.bufferDeviceAddress && have.accel.accelerationStructure &&
            have.rayQuery.rayQuery;
+}
+
+bool hasMeshShader(VkPhysicalDevice physical) {
+    if (!contains(deviceExtensions(physical), VK_EXT_MESH_SHADER_EXTENSION_NAME, extensionName)) {
+        return false;
+    }
+    FeatureChain have;
+    have.link(false, true);
+    vkGetPhysicalDeviceFeatures2(physical, &have.core);
+    return have.mesh.taskShader && have.mesh.meshShader;
 }
 
 }
@@ -350,11 +366,12 @@ Result VulkanDevice::createLogicalDevice(const DeviceDesc& desc) {
     }
 
     const bool rays = hasAny(caps_.features, Feature::RayQuery);
+    const bool meshes = hasAny(caps_.features, Feature::MeshShader);
     FeatureChain have;
-    have.link(false);
+    have.link(false, false);
     vkGetPhysicalDeviceFeatures2(physical_, &have.core);
     FeatureChain use;
-    use.link(rays);
+    use.link(rays, meshes);
     use.core.features.multiDrawIndirect = VK_TRUE;
     use.core.features.drawIndirectFirstInstance = VK_TRUE;
     use.core.features.samplerAnisotropy = VK_TRUE;
@@ -383,6 +400,10 @@ Result VulkanDevice::createLogicalDevice(const DeviceDesc& desc) {
         use.accel.accelerationStructure = VK_TRUE;
         use.rayQuery.rayQuery = VK_TRUE;
     }
+    if (meshes) {
+        use.mesh.taskShader = VK_TRUE;
+        use.mesh.meshShader = VK_TRUE;
+    }
 
     std::vector<const char*> extensions;
     const std::vector<VkExtensionProperties> available = deviceExtensions(physical_);
@@ -403,6 +424,7 @@ Result VulkanDevice::createLogicalDevice(const DeviceDesc& desc) {
     if (rays) {
         extensions.insert(extensions.end(), std::begin(kRayExtensions), std::end(kRayExtensions));
     }
+    if (meshes) extensions.push_back(VK_EXT_MESH_SHADER_EXTENSION_NAME);
 
     const float priority = 1.0f;
     VkDeviceQueueCreateInfo queueInfo = {};
@@ -449,7 +471,7 @@ void VulkanDevice::fillCaps() {
     properties.pNext = &v11;
     vkGetPhysicalDeviceProperties2(physical_, &properties);
     FeatureChain have;
-    have.link(false);
+    have.link(false, false);
     vkGetPhysicalDeviceFeatures2(physical_, &have.core);
 
     const VkPhysicalDeviceLimits& limits = properties.properties.limits;
@@ -484,6 +506,7 @@ void VulkanDevice::fillCaps() {
         caps_.features = caps_.features | Feature::Atomic64MinMax;
     }
     if (hasRayQuery(physical_)) caps_.features = caps_.features | Feature::RayQuery;
+    if (hasMeshShader(physical_)) caps_.features = caps_.features | Feature::MeshShader;
 }
 
 void VulkanDevice::shutdown() {

@@ -49,6 +49,10 @@ ShaderStage stageOf(SlangStage stage) {
             return ShaderStage::Fragment;
         case SLANG_STAGE_COMPUTE:
             return ShaderStage::Compute;
+        case SLANG_STAGE_AMPLIFICATION:
+            return ShaderStage::Task;
+        case SLANG_STAGE_MESH:
+            return ShaderStage::Mesh;
         default:
             return ShaderStage::None;
     }
@@ -402,6 +406,10 @@ bool readLayout(slang::ProgramLayout* layout, Backend backend, ShaderProgram* ou
         entry.stage = stageOf(reflection->getStage());
         if (entry.stage == ShaderStage::None) {
             return fail(messages, reflection->getName(), "this shader stage isn't supported");
+        }
+        if (hasAny(entry.stage, ShaderStage::Task | ShaderStage::Mesh) &&
+            backend != Backend::Vulkan && backend != Backend::D3D12) {
+            return fail(messages, reflection->getName(), "this backend has no mesh shaders");
         }
         if (entry.stage == ShaderStage::Compute) {
             SlangUInt size[3] = {1, 1, 1};

@@ -234,6 +234,27 @@ public:
         inner_->drawIndexedIndirectCount(args, offset, count, countOffset, maxDraws);
     }
 
+    void drawMesh(const DispatchArgs& args) override {
+        useGroups("drawMesh()");
+        inner_->drawMesh(args);
+    }
+
+    void drawMeshIndirect(BufferHandle args, uint64_t offset, uint32_t drawCount) override {
+        const char* call = "drawMeshIndirect()";
+        use(args, Access::IndirectRead, offset, uint64_t{drawCount} * sizeof(DispatchArgs), call);
+        useGroups(call);
+        inner_->drawMeshIndirect(args, offset, drawCount);
+    }
+
+    void drawMeshIndirectCount(BufferHandle args, uint64_t offset, BufferHandle count,
+                               uint64_t countOffset, uint32_t maxDraws) override {
+        const char* call = "drawMeshIndirectCount()";
+        use(args, Access::IndirectRead, offset, uint64_t{maxDraws} * sizeof(DispatchArgs), call);
+        use(count, Access::IndirectRead, countOffset, sizeof(uint32_t), call);
+        useGroups(call);
+        inner_->drawMeshIndirectCount(args, offset, count, countOffset, maxDraws);
+    }
+
     TransientAlloc allocTransient(uint64_t size, uint32_t alignment) override {
         return inner_->allocTransient(size, alignment);
     }

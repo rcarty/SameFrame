@@ -12,6 +12,8 @@ file(GLOB_RECURSE shader_files RELATIVE "${CMAKE_SOURCE_DIR}/shaders" CONFIGURE_
   "${CMAKE_SOURCE_DIR}/shaders/*.slang")
 # sameframe_shader() compiles these
 list(FILTER shader_files EXCLUDE REGEX "^gpu_sort/")
+# WebGPU has no mesh shaders, so nothing would load these
+list(FILTER shader_files EXCLUDE REGEX "^gpu_driven_(mesh|meshlets|tasks)\\.slang$")
 foreach(file IN LISTS shader_files)
   string(REGEX REPLACE "\\.slang$" "" name "${file}")
   get_filename_component(folder "${web_shaders}/${file}" DIRECTORY)

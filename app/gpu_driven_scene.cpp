@@ -11,7 +11,7 @@ namespace sf = sameframe;
 
 namespace {
 
-// these match gpu_driven_draw.slang
+// these match gpu_driven_shading.slang
 constexpr float kPlanetRadius = 60.0f;
 constexpr float kRingInner = 78.0f;
 constexpr float kRingOuter = 150.0f;
@@ -211,7 +211,29 @@ void makeMeshes(RingScene& scene) {
     }
 }
 
-// like ringDensity() in gpu_driven_draw.slang
+void makeMeshlets(RingScene& scene) {
+    for (size_t i = 0; i < scene.meshes.size(); ++i) {
+        const RingMesh& mesh = scene.meshes[i];
+        const auto firstVertex = static_cast<uint32_t>(mesh.baseVertex);
+        const size_t end = i + 1 < scene.meshes.size()
+                               ? static_cast<size_t>(scene.meshes[i + 1].baseVertex)
+                               : scene.vertices.size();
+        std::vector<sf::Vec3> positions;
+        for (size_t v = firstVertex; v < end; ++v) {
+            const auto& p = scene.vertices[v].position;
+            positions.push_back(sf::vec3(p[0], p[1], p[2]));
+        }
+        const auto firstIndex = scene.indices.begin() + mesh.firstIndex;
+        RingMeshlets range;
+        range.first = static_cast<uint32_t>(scene.meshlets.meshlets.size());
+        addMeshlets(positions, {firstIndex, firstIndex + mesh.indexCount}, firstVertex,
+                    &scene.meshlets);
+        range.count = static_cast<uint32_t>(scene.meshlets.meshlets.size()) - range.first;
+        scene.meshletsOf.push_back(range);
+    }
+}
+
+// like ringDensity() in gpu_driven_shading.slang
 float ringDensity(float t) {
     const float edges = smoothstep(0.0f, 0.04f, t) * (1.0f - smoothstep(0.9f, 1.0f, t));
     const float gap = 1.0f - 0.95f * (1.0f - smoothstep(0.02f, 0.035f, std::abs(t - 0.62f)));
@@ -431,6 +453,7 @@ std::shared_ptr<const RingScene> makeRingScene(uint32_t objectCount) {
     if (found && found->objects.size() == objectCount) return found;
     auto scene = std::make_shared<RingScene>();
     makeMeshes(*scene);
+    makeMeshlets(*scene);
     makeObjects(*scene, objectCount);
     makeTextures(*scene);
     last = scene;

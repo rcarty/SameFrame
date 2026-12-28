@@ -688,6 +688,21 @@ void OpenglCommandList::drawIndexedIndirectCount(BufferHandle args, uint64_t off
     });
 }
 
+void OpenglCommandList::drawMesh(const DispatchArgs& /*args*/) {
+    error("OpenGL has no mesh shaders");
+}
+
+void OpenglCommandList::drawMeshIndirect(BufferHandle /*args*/, uint64_t /*offset*/,
+                                         uint32_t /*drawCount*/) {
+    error("OpenGL has no mesh shaders");
+}
+
+void OpenglCommandList::drawMeshIndirectCount(BufferHandle /*args*/, uint64_t /*offset*/,
+                                              BufferHandle /*count*/, uint64_t /*countOffset*/,
+                                              uint32_t /*maxDraws*/) {
+    error("OpenGL has no mesh shaders");
+}
+
 TransientAlloc OpenglCommandList::allocTransient(uint64_t size, uint32_t alignment) {
     return device_.allocTransient(size, std::max(alignment, 4u));
 }

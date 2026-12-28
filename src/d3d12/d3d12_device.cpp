@@ -242,15 +242,20 @@ Result D3D12Device::createSignatures() {
 
     argument.Type = D3D12_INDIRECT_ARGUMENT_TYPE_DISPATCH;
     desc.ByteStride = sizeof(DispatchArgs);
-    const Result result =
+    Result result =
         check(device->CreateCommandSignature(&desc, nullptr, IID_PPV_ARGS(&dispatchSignature)),
               "CreateCommandSignature");
     if (result != Result::Ok) return result;
     argument.Type = D3D12_INDIRECT_ARGUMENT_TYPE_DRAW_INDEXED;
     desc.ByteStride = sizeof(DrawIndexedArgs);
-    return check(
-        device->CreateCommandSignature(&desc, nullptr, IID_PPV_ARGS(&drawIndexedSignature)),
-        "CreateCommandSignature");
+    result =
+        check(device->CreateCommandSignature(&desc, nullptr, IID_PPV_ARGS(&drawIndexedSignature)),
+              "CreateCommandSignature");
+    if (result != Result::Ok || !hasAny(caps_.features, Feature::MeshShader)) return result;
+    argument.Type = D3D12_INDIRECT_ARGUMENT_TYPE_DISPATCH_MESH;
+    desc.ByteStride = sizeof(DispatchArgs);
+    return check(device->CreateCommandSignature(&desc, nullptr, IID_PPV_ARGS(&drawMeshSignature)),
+                 "CreateCommandSignature");
 }
 
 void D3D12Device::fillCaps(const DXGI_ADAPTER_DESC3& adapter) {
@@ -266,10 +271,12 @@ void D3D12Device::fillCaps(const DXGI_ADAPTER_DESC3& adapter) {
     D3D12_FEATURE_DATA_D3D12_OPTIONS options = {};
     D3D12_FEATURE_DATA_D3D12_OPTIONS1 waves = {};
     D3D12_FEATURE_DATA_D3D12_OPTIONS5 rays = {};
+    D3D12_FEATURE_DATA_D3D12_OPTIONS7 meshes = {};
     D3D12_FEATURE_DATA_D3D12_OPTIONS11 atomics = {};
     readFeature(device.Get(), D3D12_FEATURE_D3D12_OPTIONS, &options);
     readFeature(device.Get(), D3D12_FEATURE_D3D12_OPTIONS1, &waves);
     readFeature(device.Get(), D3D12_FEATURE_D3D12_OPTIONS5, &rays);
+    readFeature(device.Get(), D3D12_FEATURE_D3D12_OPTIONS7, &meshes);
     readFeature(device.Get(), D3D12_FEATURE_D3D12_OPTIONS11, &atomics);
     const bool wholeHeap = options.ResourceBindingTier >= D3D12_RESOURCE_BINDING_TIER_3;
     caps_.maxStorageBuffersPerStage =
@@ -286,6 +293,9 @@ void D3D12Device::fillCaps(const DXGI_ADAPTER_DESC3& adapter) {
     }
     if (rays.RaytracingTier >= D3D12_RAYTRACING_TIER_1_1) {
         caps_.features = caps_.features | Feature::RayQuery;
+    }
+    if (meshes.MeshShaderTier >= D3D12_MESH_SHADER_TIER_1) {
+        caps_.features = caps_.features | Feature::MeshShader;
     }
 }
 

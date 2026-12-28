@@ -40,7 +40,7 @@ class Demo {
 public:
     virtual ~Demo() = default;
 
-    // its Slang files, which all reload when saved
+    // its Slang files, which all reload when saved, and can depend on the device after init()
     virtual sameframe::Span<const char* const> shaders() const = 0;
     virtual void startCamera(sameframe::OrbitController& orbit, sameframe::Camera& camera) const;
 
