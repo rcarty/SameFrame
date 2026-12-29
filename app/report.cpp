@@ -13,6 +13,7 @@
 
 #include "backend.h"
 #include "camera_controllers.h"
+#include "data_files.h"
 #include "files.h"
 #include "private_paths.h"
 #include "strict/runner.h"
@@ -55,7 +56,7 @@ std::string titleOf(const ReportDemo& demo) {
 
 std::string clean(const std::string& text) {
     std::error_code error;
-    std::vector<std::string> folders = {SAMEFRAME_SOURCE_DIR, fs::current_path(error).u8string(),
+    std::vector<std::string> folders = {dataPath(""), fs::current_path(error).u8string(),
                                         fs::temp_directory_path(error).u8string()};
     const char* home = SDL_GetUserFolder(SDL_FOLDER_HOME);
     if (home) folders.emplace_back(home);
@@ -190,7 +191,7 @@ bool saveReport(const std::string& path, const Report& report) {
                              field("demos", "[\n" + report.demos + "]") + "\n}\n";
     std::vector<uint8_t> bytes;
     std::fflush(stdout);
-    if (!readFile(SAMEFRAME_SOURCE_DIR "/app/report.html", &bytes)) return false;
+    if (!readFile(dataPath("app/report.html"), &bytes)) return false;
     std::string page(bytes.begin(), bytes.end());
     // last one first, so that nothing in the data can be mistaken for a gap
     if (!fill(&page, "@PICTURES@", object(report.pictures)) || !fill(&page, "@REPORT@", json)) {
@@ -205,7 +206,7 @@ void runStrictTests(const std::vector<CheckDevice>& devices, Report* report) {
     std::vector<std::string> results(tests.size());
     for (const CheckDevice& target : devices) {
         const char* api = backendName(target.device->caps().backend);
-        Gpu gpu(*target.device, SAMEFRAME_SOURCE_DIR "/tests/strict", false);
+        Gpu gpu(*target.device, dataPath("tests/strict"), false);
         size_t failed = 0;
         for (size_t i = 0; i < tests.size(); ++i) {
             const StrictResult result = runStrictTest(tests[i], gpu, *target.lastError);

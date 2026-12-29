@@ -5,13 +5,13 @@
 #include <cstring>
 #include <utility>
 
+#include "data_files.h"
 #include "gpu_upload.h"
 
 namespace sf = sameframe;
 
 namespace {
 
-constexpr const char* kSortShaders = SAMEFRAME_BUILT_SHADER_DIR;
 // same order as Shader
 constexpr const char* kShaders[] = {"mpm", "mpm_draw", "mpm_splat", "mpm_splat_draw"};
 enum Shader : uint32_t { Simulate, DrawBalls, ProjectSplats, DrawSplats };
@@ -80,7 +80,7 @@ sf::Result Mpm::init(sf::Device& device) {
 sf::Result Mpm::createSort(sf::Device& device) {
     sf::SortPlan plan;
     if (!sf::planRadixSort(particleCount_, true, kDepthBits, &plan)) return sf::Result::Unsupported;
-    const sf::Result result = sort_.init(device, kSortShaders);
+    const sf::Result result = sort_.init(device, builtShaderPath());
     return result == sf::Result::Ok ? sortJob_.init(device, sort_, plan, sorted_) : result;
 }
 

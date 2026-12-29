@@ -15,6 +15,7 @@
 #include "backend.h"
 #include "camera_controllers.h"
 #include "camera_preset.h"
+#include "data_files.h"
 #include "demo.h"
 #include "difference.h"
 #include "headless.h"
@@ -562,7 +563,7 @@ int main(int argc, char** argv) {
     const bool times = !options.times.empty() || !options.check.empty() || !options.report.empty();
     if (times && options.frames > 0) app.timedFrames = options.frames;
 
-    sf::ShaderCompiler compiler(SAMEFRAME_SHADER_DIR);
+    sf::ShaderCompiler compiler(dataPath("shaders"));
     Panes panes;
     bool ok = createPanes(options, compiler, &panes);
     if (ok && options.needsWindow()) {

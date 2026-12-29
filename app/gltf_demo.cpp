@@ -9,6 +9,7 @@
 #include <iterator>
 #include <utility>
 
+#include "data_files.h"
 #include "gpu_upload.h"
 
 namespace sf = sameframe;
@@ -16,8 +17,8 @@ namespace sf = sameframe;
 namespace {
 
 constexpr const char* kShaders[] = {"gltf", "gltf_shadow", "environment"};
-constexpr const char* kDefaultScene = SAMEFRAME_ASSET_DIR "/materials.glb";
-constexpr const char* kSky = SAMEFRAME_ASSET_DIR "/san_giuseppe_bridge.hdr";
+constexpr const char* kDefaultScene = "assets/materials.glb";
+constexpr const char* kSky = "assets/san_giuseppe_bridge.hdr";
 
 constexpr size_t kBlended = 1;
 constexpr size_t kDoubleSided = 2;
@@ -135,7 +136,7 @@ sf::Vec3 lightDirection(const std::vector<uint8_t>& params, uint32_t turnOffset,
 }
 
 GltfDemo::GltfDemo(const std::string& path)
-    : scene_(sharedScene(path.empty() ? kDefaultScene : path, &error_)) {
+    : scene_(sharedScene(path.empty() ? dataPath(kDefaultScene) : path, &error_)) {
     if (scene_) prepareDraws();
 }
 
@@ -203,7 +204,7 @@ void GltfDemo::prepareDraws() {
 sf::Result GltfDemo::init(sf::Device& device) {
     if (!scene_) return sf::Result::InvalidArgument;
     hasRays_ = RayScene::isSupported(device);
-    sf::Result result = environment_.init(device, kSky);
+    sf::Result result = environment_.init(device, dataPath(kSky));
     if (result == sf::Result::Ok) result = createShadowMap(device);
     if (result == sf::Result::Ok) result = uploadMeshes(device);
     if (result == sf::Result::Ok) result = uploadMaterials(device);

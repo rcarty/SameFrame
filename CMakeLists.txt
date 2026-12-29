@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.25)
 # the first with Metal 4
 set(CMAKE_OSX_DEPLOYMENT_TARGET 26.0 CACHE STRING "oldest macOS to run on")
-project(sameframe LANGUAGES C CXX)
+project(sameframe VERSION 0.1.0 LANGUAGES C CXX)
 if(APPLE)
   enable_language(OBJCXX)
   set(CMAKE_OBJCXX_STANDARD 17)
@@ -241,6 +241,8 @@ add_library(sameframe_demos STATIC
   app/chart.h
   app/cube.cpp
   app/cube.h
+  app/data_files.cpp
+  app/data_files.h
   app/demo.cpp
   app/demo.h
   app/environment.cpp
@@ -317,12 +319,9 @@ target_include_directories(sameframe_demos PUBLIC app src)
 target_link_libraries(sameframe_demos PUBLIC sameframe_shader sameframe_image sameframe_camera imgui
   PRIVATE gltf_libraries)
 if(EMSCRIPTEN)
-  target_compile_definitions(sameframe_demos PRIVATE SAMEFRAME_ASSET_DIR="/assets"
-                             SAMEFRAME_SCENE_DIR="/scenes"
-                             SAMEFRAME_BUILT_SHADER_DIR="/shaders")
+  target_compile_definitions(sameframe_demos PRIVATE SAMEFRAME_DATA_DIR="" SAMEFRAME_BUILT_SHADER_DIR="/shaders")
 else()
-  target_compile_definitions(sameframe_demos PRIVATE SAMEFRAME_ASSET_DIR="${CMAKE_SOURCE_DIR}/assets"
-                             SAMEFRAME_SCENE_DIR="${CMAKE_SOURCE_DIR}/scenes"
+  target_compile_definitions(sameframe_demos PRIVATE SAMEFRAME_DATA_DIR="${CMAKE_SOURCE_DIR}"
                              SAMEFRAME_BUILT_SHADER_DIR="${CMAKE_BINARY_DIR}/shaders")
 endif()
 sameframe_options(sameframe_demos)
@@ -353,10 +352,13 @@ add_executable(sameframe
   app/window.cpp
   app/window.h)
 target_link_libraries(sameframe PRIVATE sameframe_demos SDL3::SDL3)
-target_compile_definitions(sameframe PRIVATE SDL_MAIN_HANDLED SAMEFRAME_SHADER_DIR="${CMAKE_SOURCE_DIR}/shaders")
+target_compile_definitions(sameframe PRIVATE SDL_MAIN_HANDLED)
 if(UNIX AND NOT APPLE)
   find_package(X11 REQUIRED)
   target_link_libraries(sameframe PRIVATE X11::X11)
+elseif(WIN32)
+  # so paths can have any letters in them
+  target_sources(sameframe PRIVATE app/utf8.manifest)
 elseif(APPLE)
   target_sources(sameframe PRIVATE app/window_mac.mm)
   set_source_files_properties(app/window_mac.mm PROPERTIES COMPILE_OPTIONS -fobjc-arc)
@@ -399,6 +401,9 @@ add_executable(shader_hunt
   tools/shader_hunt/worker.h)
 target_include_directories(shader_hunt PRIVATE tests)
 target_link_libraries(shader_hunt PRIVATE shader_hunt_core sameframe_demos)
+if(WIN32)
+  target_sources(shader_hunt PRIVATE app/utf8.manifest)
+endif()
 sameframe_options(shader_hunt)
 
 add_custom_target(sponza COMMAND ${CMAKE_COMMAND} -DFOLDER=${CMAKE_SOURCE_DIR}/scenes/sponza
@@ -508,7 +513,6 @@ add_custom_target(sameframe_version
 add_library(sameframe_report STATIC app/report.cpp app/report.h app/private_paths.cpp app/private_paths.h)
 add_dependencies(sameframe_report sameframe_version)
 target_include_directories(sameframe_report PRIVATE ${CMAKE_BINARY_DIR}/version)
-target_compile_definitions(sameframe_report PRIVATE SAMEFRAME_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
 target_link_libraries(sameframe_report PUBLIC sameframe_strict)
 sameframe_options(sameframe_report)
 target_link_libraries(sameframe PRIVATE sameframe_report)
@@ -641,3 +645,5 @@ add_test(NAME shader_hunt_cli
   COMMAND ${CMAKE_COMMAND} -DTOOL=$<TARGET_FILE:shader_hunt>
           -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/shader_hunt_cli.cmake)
 set_tests_properties(shader_hunt_cli PROPERTIES SKIP_REGULAR_EXPRESSION "the workers can't start")
+
+include(cmake/package.cmake)

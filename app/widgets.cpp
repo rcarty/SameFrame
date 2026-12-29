@@ -10,6 +10,8 @@
 #include <filesystem>
 #include <system_error>
 
+#include "data_files.h"
+
 namespace {
 
 constexpr float kControlHeight = 32.0f;
@@ -33,7 +35,7 @@ void loadFonts() {
     constexpr std::array<const char*, 4> kFiles = {"Inter-Regular.ttf", "Inter-SemiBold.ttf",
                                                    "JetBrainsMono-Regular.ttf", "lucide-icons.ttf"};
     ImFontAtlas& atlas = *ImGui::GetIO().Fonts;
-    const std::string folder = std::string(SAMEFRAME_ASSET_DIR) + "/fonts/";
+    const std::string folder = dataPath("assets/fonts/");
     std::error_code error;
     for (const char* file : kFiles) {
         if (!std::filesystem::exists(folder + file, error)) {

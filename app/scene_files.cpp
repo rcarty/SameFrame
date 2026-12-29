@@ -5,6 +5,8 @@
 #include <filesystem>
 #include <system_error>
 
+#include "data_files.h"
+
 namespace fs = std::filesystem;
 
 namespace {
@@ -35,7 +37,7 @@ std::vector<SceneFile> findScenes(const std::string& folder) {
     return scenes;
 }
 
-std::vector<SceneFile> findScenes() { return findScenes(SAMEFRAME_SCENE_DIR); }
+std::vector<SceneFile> findScenes() { return findScenes(dataPath("scenes")); }
 
 std::string sceneName(const std::string& path) {
     return path.empty() ? "Test scene" : fs::path(path).stem().string();

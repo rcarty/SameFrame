@@ -64,7 +64,7 @@ add_executable(sameframe
   app/window.cpp
   app/window.h)
 target_link_libraries(sameframe PRIVATE sameframe_demos SDL3::SDL3)
-target_compile_definitions(sameframe PRIVATE SDL_MAIN_HANDLED SAMEFRAME_SHADER_DIR="/shaders")
+target_compile_definitions(sameframe PRIVATE SDL_MAIN_HANDLED)
 sameframe_options(sameframe)
 sameframe_page(sameframe)
 
