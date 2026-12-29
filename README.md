@@ -5,8 +5,12 @@ SameFrame draws the same frame through Vulkan, D3D12, WebGPU, OpenGL and Metal, 
 ![Sponza split between Vulkan, D3D12, WebGPU and OpenGL](.github/images/split.jpg)
 
 - **Check your own shader.** Give it a `.slang` file, and it says whether every API draws the same picture and how long each one takes.
-- **Find compiler and driver bugs.** It has 46 small tests with known answers, and a tool that writes random shaders to catch the rest. It has found [25 bugs so far](BUGS.md) in other people's compilers and drivers.
-- **Learn how the APIs differ.** Five backends sit behind [one small header](include/sameframe/rhi.h), with demos such as an ocean, a million rocks and ray traced shadows.
+- **Find compiler and driver bugs.** It has 46 small tests with known answers, and a tool that writes random shaders to catch the rest. It has found [35 bugs so far](BUGS.md) in other people's compilers and drivers.
+- **Learn how the APIs differ.** Five backends sit behind [one small header](include/sameframe/rhi.h), with demos such as a small Nanite, an ocean, a million rocks and ray traced shadows.
+
+![10,000 sculptures, and the same view with each cluster of triangles in its own colour](.github/images/mini_nanite.jpg)
+
+This is the mini Nanite demo, with 10,000 sculptures of a million triangles each. The right half colours the clusters the GPU picked to draw.
 
 It's early days, so expect rough edges.
 
