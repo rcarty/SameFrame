@@ -11,7 +11,7 @@ struct VertexInput
 [shader("vertex")]
 VertexOutput vertexMain(VertexInput input)
 {
-    return transform(input.position, input.normal, input.instance);
+    return transform(input.position, input.normal, input.instance, 0);
 }
 
 [shader("fragment")]

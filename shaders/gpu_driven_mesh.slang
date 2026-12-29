@@ -120,17 +120,11 @@ void taskMain(uint3 groupId : SV_GroupID, uint thread : SV_GroupIndex)
     DispatchMesh(countbits(kept), 1, 1, payload);
 }
 
-struct MeshOutput
-{
-    VertexOutput surface;
-    nointerpolation uint meshlet : MESHLET;
-};
-
 [shader("mesh")]
 [numthreads(kMeshletSize, 1, 1)]
 [outputtopology("triangle")]
 void meshMain(uint3 group : SV_GroupID, uint thread : SV_GroupIndex, in payload Payload input,
-              out vertices MeshOutput vertices[kMeshletSize], out indices uint3 triangles[kMeshletSize])
+              out vertices VertexOutput vertices[kMeshletSize], out indices uint3 triangles[kMeshletSize])
 {
     uint index = input.meshlets[group.x];
     Meshlet meshlet = data.meshlets[index];
@@ -138,10 +132,7 @@ void meshMain(uint3 group : SV_GroupID, uint thread : SV_GroupIndex, in payload 
     if (thread < meshlet.vertexCount)
     {
         MeshletVertex vertex = data.vertices[meshlet.firstVertex + thread];
-        MeshOutput output;
-        output.surface = transform(vertex.position.xyz, vertex.normal.xyz, input.instances[group.x]);
-        output.meshlet = index;
-        vertices[thread] = output;
+        vertices[thread] = transform(vertex.position.xyz, vertex.normal.xyz, input.instances[group.x], index);
     }
     if (thread < meshlet.triangleCount)
     {
@@ -158,7 +149,7 @@ float3 meshletColor(uint index)
 }
 
 [shader("fragment")]
-float4 meshFragment(MeshOutput input) : SV_Target
+float4 meshFragment(VertexOutput input) : SV_Target
 {
-    return shade(input.surface, push.showMeshlets != 0 ? float4(meshletColor(input.meshlet), 1) : 0);
+    return shade(input, push.showMeshlets != 0 ? float4(meshletColor(input.lod >> 3), 1) : 0);
 }

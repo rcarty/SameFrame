@@ -119,15 +119,13 @@ private:
         targets[0].format = texture.format;
         sf::RenderPipelineDesc desc;
         desc.name = "task and mesh";
-        desc.task = shaderCode(program, "taskMain");
-        desc.mesh = shaderCode(program, "meshMain");
+        setMeshShaders(program, "taskMain", "meshMain", &desc);
         desc.fragment = shaderCode(program, "fragmentMain");
         desc.layout = layout_.pipelineLayout();
         desc.colorTargets = targets;
         ok = check(device_.createRenderPipeline(desc, &withTask_) == sf::Result::Ok, "with a task");
         desc.name = "mesh alone";
-        desc.task = {};
-        desc.mesh = shaderCode(program, "aloneMain");
+        setMeshShaders(program, nullptr, "aloneMain", &desc);
         return check(device_.createRenderPipeline(desc, &alone_) == sf::Result::Ok, "alone") && ok;
     }
 

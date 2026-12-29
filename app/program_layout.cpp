@@ -69,6 +69,18 @@ sf::ShaderCode shaderCode(const sf::ShaderProgram& program, const char* name) {
     return codeOf(program.find(name));
 }
 
+void setMeshShaders(const sf::ShaderProgram& program, const char* task, const char* mesh,
+                    sf::RenderPipelineDesc* out) {
+    const auto set = [&program](const char* name, sf::ShaderCode* code, uint32_t(&size)[3]) {
+        const sf::ShaderEntryPoint* entry = name ? program.find(name) : nullptr;
+        *code = codeOf(entry);
+        if (entry)
+            std::copy(std::begin(entry->workgroupSize), std::end(entry->workgroupSize), size);
+    };
+    set(task, &out->task, out->taskWorkgroupSize);
+    set(mesh, &out->mesh, out->meshWorkgroupSize);
+}
+
 bool findParam(const sf::ShaderProgram& program, const char* name, sf::ParamType type,
                uint32_t* offset) {
     for (const sf::ShaderParam& param : program.params) {

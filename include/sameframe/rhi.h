@@ -394,6 +394,8 @@ struct RenderPipelineDesc {
     // instead of vertex and its buffers, with Feature::MeshShader, and task can be left out
     ShaderCode task;
     ShaderCode mesh;
+    uint32_t taskWorkgroupSize[3] = {1, 1, 1};
+    uint32_t meshWorkgroupSize[3] = {1, 1, 1};
     ShaderCode fragment;
     PipelineLayout layout;
     Span<const VertexBufferLayout> vertexBuffers;

@@ -26,6 +26,10 @@ sameframe::ShaderCode shaderCode(const sameframe::ShaderProgram& program,
                                  sameframe::ShaderStage stage);
 sameframe::ShaderCode shaderCode(const sameframe::ShaderProgram& program, const char* name);
 
+// task can be null
+void setMeshShaders(const sameframe::ShaderProgram& program, const char* task, const char* mesh,
+                    sameframe::RenderPipelineDesc* out);
+
 bool findParam(const sameframe::ShaderProgram& program, const char* name, sameframe::ParamType type,
                uint32_t* offset);
 

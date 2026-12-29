@@ -61,12 +61,12 @@ struct VertexOutput
     float3 local : LOCAL;
     float3 localNormal : LOCALNORMAL;
     nointerpolation uint material : MATERIAL;
-    nointerpolation uint lod : LOD;
+    nointerpolation uint lod : LOD;  // in 3 bits, with the meshlet above them
     nointerpolation float shade : SHADE;
     nointerpolation float radius : RADIUS;
 };
 
-VertexOutput transform(float3 position, float3 normal, uint instance)
+VertexOutput transform(float3 position, float3 normal, uint instance, uint meshlet)
 {
     Object object = drawing.objects[instance & 0xfffffff];
     float3 axis = unpackAxis(object.axis);
@@ -78,7 +78,7 @@ VertexOutput transform(float3 position, float3 normal, uint instance)
     output.local = position;
     output.localNormal = normal;
     output.material = object.material;
-    output.lod = instance >> 28;
+    output.lod = instance >> 28 | meshlet << 3;
     output.shade = object.shade;
     output.radius = object.centerRadius.w;
     return output;
@@ -207,7 +207,7 @@ float4 shade(VertexOutput input, float4 paint)
         float3 tilt = (px * slope.x + py * slope.y) * (area < 0 ? -1.0 : 1.0);
         float3 bumpy = normal * max(abs(area), 1e-12) - tilt;
         normal = bumpy * rsqrt(max(dot(bumpy, bumpy), 1e-30));
-        float3 stone = drawing.params.showDetail != 0 ? kDetailColors[input.lod] : surface.rgb * tint;
+        float3 stone = drawing.params.showDetail != 0 ? kDetailColors[input.lod & 7] : surface.rgb * tint;
         if (paint.a > 0) stone = paint.rgb;
         color = shadeRock(stone * input.shade, input.world, normal, sun);
     }

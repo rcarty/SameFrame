@@ -93,6 +93,9 @@ void MetalDevice::fillCaps() {
     caps_.features =
         Feature::BlockingWait | Feature::Bindless | Feature::WaveOps | Feature::Timestamps;
     if (device.supportsRaytracing) caps_.features = caps_.features | Feature::RayQuery;
+    if ([device supportsFamily:MTLGPUFamilyApple7]) {
+        caps_.features = caps_.features | Feature::MeshShader;
+    }
     if ([device supportsFamily:MTLGPUFamilyApple9]) {
         caps_.features = caps_.features | Feature::Atomic64MinMax;
     }

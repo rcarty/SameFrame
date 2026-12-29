@@ -444,8 +444,7 @@ sf::Result GpuDriven::createMeshDrawing(sf::Device& device, const sf::ShaderProg
     targets[0].format = format;
     sf::RenderPipelineDesc desc;
     desc.name = "ring meshlets";
-    desc.task = shaderCode(program, "taskMain");
-    desc.mesh = shaderCode(program, "meshMain");
+    setMeshShaders(program, "taskMain", "meshMain", &desc);
     desc.fragment = shaderCode(program, "meshFragment");
     desc.layout = out->meshLayout.pipelineLayout();
     desc.colorTargets = targets;

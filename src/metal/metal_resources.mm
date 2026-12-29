@@ -49,6 +49,8 @@ MTLCullMode toMetal(CullMode mode) {
     return MTLCullModeNone;
 }
 
+MTLSize toSize(const uint32_t (&size)[3]) { return MTLSizeMake(size[0], size[1], size[2]); }
+
 void setBlend(MTL4RenderPipelineColorAttachmentDescriptor* out, BlendMode mode) {
     if (mode == BlendMode::Opaque) return;
     out.blendingState = MTL4BlendStateEnabled;
@@ -343,8 +345,7 @@ Result MetalDevice::createComputePipeline(const ComputePipelineDesc& desc, Pipel
         info.computeFunctionDescriptor = createFunction(desc.shader);
         if (!info.computeFunctionDescriptor) return Result::InvalidArgument;
         MetalPipeline pipeline;
-        pipeline.workgroupSize =
-            MTLSizeMake(desc.workgroupSize[0], desc.workgroupSize[1], desc.workgroupSize[2]);
+        pipeline.workgroupSize = toSize(desc.workgroupSize);
         info.requiredThreadsPerThreadgroup = pipeline.workgroupSize;
         NSError* error = nil;
         pipeline.compute = [compiler_ newComputePipelineStateWithDescriptor:info
@@ -360,9 +361,61 @@ Result MetalDevice::createComputePipeline(const ComputePipelineDesc& desc, Pipel
     return *out ? Result::Ok : Result::OutOfMemory;
 }
 
+// the fragment shader and targets, which both kinds of pipeline name the same way
+template <typename Info>
+bool MetalDevice::setFragment(Info* info, const RenderPipelineDesc& desc) {
+    if (desc.fragment.code.count > 0) {
+        info.fragmentFunctionDescriptor = createFunction(desc.fragment);
+        if (!info.fragmentFunctionDescriptor) return false;
+    }
+    info.rasterSampleCount = desc.sampleCount;
+    for (size_t i = 0; i < desc.colorTargets.count; ++i) {
+        info.colorAttachments[i].pixelFormat = sameframe::toMetal(desc.colorTargets[i].format);
+        setBlend(info.colorAttachments[i], desc.colorTargets[i].blend);
+    }
+    return true;
+}
+
+MTL4PipelineDescriptor* MetalDevice::describeVertices(const RenderPipelineDesc& desc) {
+    MTL4RenderPipelineDescriptor* info = [MTL4RenderPipelineDescriptor new];
+    info.vertexFunctionDescriptor = createFunction(desc.vertex);
+    if (!info.vertexFunctionDescriptor || !setFragment(info, desc)) return nil;
+
+    MTLVertexDescriptor* vertices = [MTLVertexDescriptor new];
+    for (size_t i = 0; i < desc.vertexBuffers.count; ++i) {
+        const VertexBufferLayout& item = desc.vertexBuffers[i];
+        MTLVertexBufferLayoutDescriptor* layout = vertices.layouts[kFirstVertexBuffer + i];
+        layout.stride = item.stride;
+        layout.stepFunction =
+            item.perInstance ? MTLVertexStepFunctionPerInstance : MTLVertexStepFunctionPerVertex;
+    }
+    for (const VertexAttribute& item : desc.vertexAttributes) {
+        MTLVertexAttributeDescriptor* attribute = vertices.attributes[item.location];
+        attribute.format = toMetalVertexFormat(item.format);
+        attribute.offset = item.offset;
+        attribute.bufferIndex = kFirstVertexBuffer + item.bufferSlot;
+    }
+    if (desc.vertexAttributes.count > 0) info.vertexDescriptor = vertices;
+    return info;
+}
+
+MTL4PipelineDescriptor* MetalDevice::describeMeshes(const RenderPipelineDesc& desc) {
+    MTL4MeshRenderPipelineDescriptor* info = [MTL4MeshRenderPipelineDescriptor new];
+    if (desc.task.code.count > 0) {
+        info.objectFunctionDescriptor = createFunction(desc.task);
+        if (!info.objectFunctionDescriptor) return nil;
+        info.requiredThreadsPerObjectThreadgroup = toSize(desc.taskWorkgroupSize);
+    }
+    info.meshFunctionDescriptor = createFunction(desc.mesh);
+    if (!info.meshFunctionDescriptor) return nil;
+    info.requiredThreadsPerMeshThreadgroup = toSize(desc.meshWorkgroupSize);
+    return setFragment(info, desc) ? info : nil;
+}
+
 Result MetalDevice::createRenderPipeline(const RenderPipelineDesc& desc, PipelineHandle* out) {
     *out = {};
-    if (desc.mesh.code.count > 0) {
+    const bool isMesh = desc.mesh.code.count > 0;
+    if (isMesh && !hasAny(caps_.features, Feature::MeshShader)) {
         log(LogLevel::Error, "pipeline \"%s\" needs Feature::MeshShader", desc.name);
         return Result::Unsupported;
     }
@@ -374,35 +427,9 @@ Result MetalDevice::createRenderPipeline(const RenderPipelineDesc& desc, Pipelin
     }
     if (!checkLayout(desc.layout)) return Result::InvalidArgument;
     @autoreleasepool {
-        MTL4RenderPipelineDescriptor* info = [MTL4RenderPipelineDescriptor new];
+        MTL4PipelineDescriptor* info = isMesh ? describeMeshes(desc) : describeVertices(desc);
+        if (!info) return Result::InvalidArgument;
         info.label = toString(desc.name);
-        info.vertexFunctionDescriptor = createFunction(desc.vertex);
-        if (!info.vertexFunctionDescriptor) return Result::InvalidArgument;
-        if (desc.fragment.code.count > 0) {
-            info.fragmentFunctionDescriptor = createFunction(desc.fragment);
-            if (!info.fragmentFunctionDescriptor) return Result::InvalidArgument;
-        }
-        info.rasterSampleCount = desc.sampleCount;
-        for (size_t i = 0; i < desc.colorTargets.count; ++i) {
-            info.colorAttachments[i].pixelFormat = sameframe::toMetal(desc.colorTargets[i].format);
-            setBlend(info.colorAttachments[i], desc.colorTargets[i].blend);
-        }
-
-        MTLVertexDescriptor* vertices = [MTLVertexDescriptor new];
-        for (size_t i = 0; i < desc.vertexBuffers.count; ++i) {
-            const VertexBufferLayout& item = desc.vertexBuffers[i];
-            MTLVertexBufferLayoutDescriptor* layout = vertices.layouts[kFirstVertexBuffer + i];
-            layout.stride = item.stride;
-            layout.stepFunction = item.perInstance ? MTLVertexStepFunctionPerInstance
-                                                   : MTLVertexStepFunctionPerVertex;
-        }
-        for (const VertexAttribute& item : desc.vertexAttributes) {
-            MTLVertexAttributeDescriptor* attribute = vertices.attributes[item.location];
-            attribute.format = toMetalVertexFormat(item.format);
-            attribute.offset = item.offset;
-            attribute.bufferIndex = kFirstVertexBuffer + item.bufferSlot;
-        }
-        if (desc.vertexAttributes.count > 0) info.vertexDescriptor = vertices;
 
         const bool hasDepth = desc.depthFormat != Format::Unknown;
         MTLDepthStencilDescriptor* depth = [MTLDepthStencilDescriptor new];
@@ -420,6 +447,9 @@ Result MetalDevice::createRenderPipeline(const RenderPipelineDesc& desc, Pipelin
             log(LogLevel::Error, "pipeline \"%s\" failed: %s", desc.name, errorText(error));
             return Result::InvalidArgument;
         }
+        pipeline.isMesh = isMesh;
+        pipeline.taskWorkgroupSize = toSize(desc.taskWorkgroupSize);
+        pipeline.meshWorkgroupSize = toSize(desc.meshWorkgroupSize);
         pipeline.topology = toMetal(desc.topology);
         pipeline.cull = toMetal(desc.cull);
         pipeline.frontFace =

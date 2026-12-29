@@ -303,7 +303,8 @@ bool MetalCommandList::writeInstances(Span<const AccelInstance> instances, MTL4B
 void MetalCommandList::buildAccelStructs(Span<const AccelBuild> builds) {
     if (!require(State::Recording, "buildAccelStructs()") || builds.count == 0) return;
     constexpr MTLStages kBuild = MTLStageAccelerationStructure;
-    constexpr MTLStages kShaders = MTLStageDispatch | MTLStageVertex | MTLStageFragment;
+    constexpr MTLStages kShaders =
+        MTLStageDispatch | MTLStageVertex | MTLStageObject | MTLStageMesh | MTLStageFragment;
     @autoreleasepool {
         // builds wait for earlier builds and rays, and everything later waits for the builds
         wait({kBuild | kShaders, kBuild});
@@ -445,7 +446,9 @@ void MetalCommandList::beginRenderPass(const RenderPassDesc& desc) {
                                           intoHeap:timer
                                            atIndex:timestamps_.beginIndex];
         }
-        [render_ setArgumentTable:table_ atStages:MTLRenderStageVertex | MTLRenderStageFragment];
+        [render_ setArgumentTable:table_
+                         atStages:MTLRenderStageVertex | MTLRenderStageObject | MTLRenderStageMesh |
+                                  MTLRenderStageFragment];
         passWidth_ = width;
         passHeight_ = height;
     }
@@ -632,19 +635,38 @@ void MetalCommandList::drawIndexedIndirectCount(BufferHandle /*args*/, uint64_t 
     error("drawIndexedIndirectCount() needs Feature::DrawIndirectCount");
 }
 
-void MetalCommandList::drawMesh(const DispatchArgs& /*args*/) {
-    error("Metal has no mesh shaders yet");
+bool MetalCommandList::requireMesh(const char* call) {
+    if (!require(State::RenderPass, call)) return false;
+    if (hasPipeline_ && pipeline_.isMesh) return true;
+    error("mesh draws need a pipeline with a mesh shader");
+    return false;
 }
 
-void MetalCommandList::drawMeshIndirect(BufferHandle /*args*/, uint64_t /*offset*/,
-                                        uint32_t /*drawCount*/) {
-    error("Metal has no mesh shaders yet");
+void MetalCommandList::drawMesh(const DispatchArgs& args) {
+    if (!requireMesh("drawMesh()")) return;
+    if (emptyScissor_ || args.x == 0 || args.y == 0 || args.z == 0) return;
+    [render_ drawMeshThreadgroups:MTLSizeMake(args.x, args.y, args.z)
+        threadsPerObjectThreadgroup:pipeline_.taskWorkgroupSize
+          threadsPerMeshThreadgroup:pipeline_.meshWorkgroupSize];
+}
+
+void MetalCommandList::drawMeshIndirect(BufferHandle args, uint64_t offset, uint32_t drawCount) {
+    if (!requireMesh("drawMeshIndirect()")) return;
+    const MetalBuffer* source = buffer(args, "drawMeshIndirect()");
+    if (!source || emptyScissor_) return;
+    static_assert(sizeof(DispatchArgs) == sizeof(MTLDispatchThreadgroupsIndirectArguments));
+    for (uint32_t i = 0; i < drawCount; ++i) {
+        [render_ drawMeshThreadgroupsWithIndirectBuffer:source->buffer.gpuAddress + offset +
+                                                        i * sizeof(DispatchArgs)
+                            threadsPerObjectThreadgroup:pipeline_.taskWorkgroupSize
+                              threadsPerMeshThreadgroup:pipeline_.meshWorkgroupSize];
+    }
 }
 
 void MetalCommandList::drawMeshIndirectCount(BufferHandle /*args*/, uint64_t /*offset*/,
                                              BufferHandle /*count*/, uint64_t /*countOffset*/,
                                              uint32_t /*maxDraws*/) {
-    error("Metal has no mesh shaders yet");
+    error("drawMeshIndirectCount() needs Feature::DrawIndirectCount");
 }
 
 TransientAlloc MetalCommandList::allocTransient(uint64_t size, uint32_t alignment) {

@@ -407,11 +407,11 @@ bool readLayout(slang::ProgramLayout* layout, Backend backend, ShaderProgram* ou
         if (entry.stage == ShaderStage::None) {
             return fail(messages, reflection->getName(), "this shader stage isn't supported");
         }
-        if (hasAny(entry.stage, ShaderStage::Task | ShaderStage::Mesh) &&
-            backend != Backend::Vulkan && backend != Backend::D3D12) {
+        const bool isMesh = hasAny(entry.stage, ShaderStage::Task | ShaderStage::Mesh);
+        if (isMesh && (backend == Backend::WebGPU || backend == Backend::OpenGL)) {
             return fail(messages, reflection->getName(), "this backend has no mesh shaders");
         }
-        if (entry.stage == ShaderStage::Compute) {
+        if (isMesh || entry.stage == ShaderStage::Compute) {
             SlangUInt size[3] = {1, 1, 1};
             reflection->getComputeThreadGroupSize(3, size);
             for (int k = 0; k < 3; ++k) entry.workgroupSize[k] = static_cast<uint32_t>(size[k]);

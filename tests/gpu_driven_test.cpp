@@ -199,9 +199,12 @@ bool testMeshShaders(sf::Device& device, sf::ShaderCompiler& compiler, const Run
         std::fprintf(stderr, "%s can't run the demo with mesh shaders\n", name);
         return false;
     }
+    // Apple GPUs share derivatives between triangles, so the order they're drawn in shows
+    const bool apple = std::strncmp(device.caps().adapterName, "Apple", 5) == 0;
+    const size_t allowed = apple ? kAllowedOver * 2 : kAllowedOver;
     const std::string start = std::string(name) + " with mesh shaders and ";
-    bool ok = sameImages(culled, meshes, (start + "without").c_str());
-    ok = sameImages(meshes, all, (start + "no occlusion").c_str()) && ok;
+    bool ok = sameImages(culled, meshes, (start + "without").c_str(), allowed);
+    ok = sameImages(meshes, all, (start + "no occlusion").c_str(), allowed) && ok;
     for (size_t i = 0; i < culled.stats.size(); ++i) {
         const GpuDriven::Stats& a = culled.stats[i];
         const GpuDriven::Stats& b = meshes.stats[i];

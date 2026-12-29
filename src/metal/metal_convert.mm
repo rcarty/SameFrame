@@ -131,7 +131,8 @@ MTLTextureType toMetal(TextureKind kind) {
 MTLStages toStages(Access access, bool before) {
     // waits for earlier use of the same memory
     if (access == Access::None) return before ? MTLStageAll : 0;
-    constexpr MTLStages kGraphics = MTLStageVertex | MTLStageFragment;
+    constexpr MTLStages kGraphics =
+        MTLStageVertex | MTLStageObject | MTLStageMesh | MTLStageFragment;
     struct Row {
         Access bit;
         MTLStages stages;
@@ -139,7 +140,7 @@ MTLStages toStages(Access access, bool before) {
     static constexpr Row kRows[] = {
         {Access::CopyRead, MTLStageBlit},
         {Access::CopyWrite, MTLStageBlit},
-        {Access::IndirectRead, MTLStageVertex | MTLStageDispatch},
+        {Access::IndirectRead, MTLStageVertex | MTLStageObject | MTLStageMesh | MTLStageDispatch},
         {Access::VertexRead, MTLStageVertex},
         {Access::IndexRead, MTLStageVertex},
         {Access::ComputeRead, MTLStageDispatch},

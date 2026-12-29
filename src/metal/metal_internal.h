@@ -60,6 +60,9 @@ struct MetalPipeline {
     id<MTLRenderPipelineState> render = nil;
     id<MTLDepthStencilState> depth = nil;
     MTLSize workgroupSize = {1, 1, 1};
+    MTLSize taskWorkgroupSize = {1, 1, 1};
+    MTLSize meshWorkgroupSize = {1, 1, 1};
+    bool isMesh = false;
     MTLPrimitiveType topology = MTLPrimitiveTypeTriangle;
     MTLCullMode cull = MTLCullModeNone;
     MTLWinding frontFace = MTLWindingCounterClockwise;
@@ -178,6 +181,7 @@ private:
     };
 
     bool require(State state, const char* call);
+    bool requireMesh(const char* call);
     void error(const char* message);
     const MetalBuffer* buffer(BufferHandle handle, const char* call);
     void wait(Stages stages);
@@ -320,6 +324,11 @@ private:
     Result allocateBuffer(const BufferDesc& desc, bool cpuWrites, BufferHandle* out);
     MTL4FunctionDescriptor* createFunction(const ShaderCode& shader);
     bool checkLayout(const PipelineLayout& desc);
+    template <typename Info>
+    bool setFragment(Info* info, const RenderPipelineDesc& desc);
+    // both nil after an error
+    MTL4PipelineDescriptor* describeVertices(const RenderPipelineDesc& desc);
+    MTL4PipelineDescriptor* describeMeshes(const RenderPipelineDesc& desc);
     MTL4AccelerationStructureTriangleGeometryDescriptor* createGeometry(const AccelGeometry& item);
     void collect(MetalGarbage& garbage);
     void commitResidency();
