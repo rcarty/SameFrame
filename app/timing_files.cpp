@@ -155,7 +155,7 @@ bool saveCsv(const std::string& path, const TimingReport& report) {
                 if (frame.passes.empty()) continue;
                 out += row + format("GPU,%.6f\n", totalTime(frame.passes));
                 for (const PassTime& pass : frame.passes) {
-                    out += row + pass.name + format(",%.6f\n", pass.milliseconds);
+                    out += row + "\"" + pass.name + format("\",%.6f\n", pass.milliseconds);
                 }
             }
         }
