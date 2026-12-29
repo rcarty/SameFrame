@@ -16,6 +16,7 @@ defaults:
 jobs:
   build:
     strategy:
+      fail-fast: false
       matrix:
         os: [ubuntu-24.04, windows-2025]
     name: ${{ matrix.os }}
@@ -61,8 +62,8 @@ jobs:
           cd ../..
           mv build shaders assets "$RUNNER_TEMP"
           cd "$RUNNER_TEMP/try it"/sameframe-*
-          for demo in cube gltf mpm; do
-            ./sameframe --backend $backend --adapter "${SAMEFRAME_ADAPTER:-}" --demo $demo --size 320x180 --image $demo.png
+          for demo in cube gltf mpm mini_nanite; do
+            ./sameframe --backend $backend ${SAMEFRAME_ADAPTER:+--adapter "$SAMEFRAME_ADAPTER"} --demo $demo --size 320x180 --image $demo.png
           done
           ./strict_test data/tests/strict $backend
 
