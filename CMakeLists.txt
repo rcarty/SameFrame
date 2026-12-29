@@ -17,6 +17,7 @@ set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 string(REPLACE "/EHsc" "" CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS}")
 
 option(SAMEFRAME_ASAN "Build with AddressSanitizer" OFF)
+option(SAMEFRAME_WERROR "Treat warnings as errors, on in the debug preset" OFF)
 option(SAMEFRAME_WEBGPU "Build the WebGPU backend, downloads a prebuilt Dawn" ON)
 
 # macOS stops at 4.1, which has no compute shaders
@@ -64,11 +65,11 @@ endif()
 
 function(sameframe_options target)
   if(MSVC)
-    target_compile_options(${target} PRIVATE /W4 /WX /permissive- /utf-8 /GR-)
+    target_compile_options(${target} PRIVATE /W4 $<$<BOOL:${SAMEFRAME_WERROR}>:/WX> /permissive- /utf-8 /GR-)
     target_compile_definitions(${target} PRIVATE _HAS_EXCEPTIONS=0)
   else()
-    target_compile_options(${target} PRIVATE -Wall -Wextra -Wshadow -Werror -Wno-missing-field-initializers
-                           -fno-exceptions -fno-rtti)
+    target_compile_options(${target} PRIVATE -Wall -Wextra -Wshadow $<$<BOOL:${SAMEFRAME_WERROR}>:-Werror>
+                           -Wno-missing-field-initializers -fno-exceptions -fno-rtti)
   endif()
 endfunction()
 
