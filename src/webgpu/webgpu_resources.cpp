@@ -1,10 +1,17 @@
 #include <algorithm>
+#include <iterator>
 
 #include "webgpu/webgpu_internal.h"
 
 namespace sameframe {
 
 namespace {
+
+constexpr WGPUErrorFilter kErrorFilters[] = {
+    WGPUErrorFilter_Validation,
+    WGPUErrorFilter_OutOfMemory,
+    WGPUErrorFilter_Internal,
+};
 
 WGPUBufferUsage bufferUsage(BufferUsage usage) {
     WGPUBufferUsage flags = WGPUBufferUsage_None;
@@ -413,12 +420,12 @@ bool WebgpuDevice::shaderParsed(WGPUShaderModule module) {
     return wait(wgpuShaderModuleGetCompilationInfo(module, callback), UINT64_MAX) && parsed;
 }
 
-WebgpuDevice::PendingPipeline* WebgpuDevice::addPipeline() {
-    const PipelineHandle handle = pipelines.add({});
-    if (!handle) return nullptr;
+WebgpuDevice::PendingPipeline* WebgpuDevice::addPipeline(PipelineHandle* out) {
+    *out = pipelines.add({});
+    if (!*out) return nullptr;
     auto* pending = new PendingPipeline();
     pending->self = this;
-    pending->handle = handle;
+    pending->handle = *out;
     return pending;
 }
 
@@ -438,17 +445,41 @@ void WebgpuDevice::pipelineReady(void* user, WGPUCreatePipelineAsyncStatus statu
     if (pipeline.compute) wgpuComputePipelineRelease(pipeline.compute);
 }
 
-Result WebgpuDevice::finishPipeline(WGPUFuture future, PipelineHandle handle, PipelineHandle* out) {
-    if (canBlock_) {
-        const Result status =
-            wait(future, UINT64_MAX) ? pipelineStatus(handle) : Result::DeviceLost;
-        if (status != Result::Ok) {
-            destroy(handle);
-            return status;
-        }
+// Dawn leaves a thread behind for each pipeline made the async way
+void WebgpuDevice::catchErrors() {
+    for (const WGPUErrorFilter filter : kErrorFilters) wgpuDevicePushErrorScope(device, filter);
+}
+
+Result WebgpuDevice::finishPipeline(WebgpuPipeline pipeline, PipelineHandle* out) {
+    struct Caught {
+        bool failed = false;
+        std::string message;
+    } caught;
+    for (size_t i = 0; i < std::size(kErrorFilters); ++i) {
+        WGPUPopErrorScopeCallbackInfo callback = WGPU_POP_ERROR_SCOPE_CALLBACK_INFO_INIT;
+        callback.mode = callbackMode();
+        callback.userdata1 = &caught;
+        callback.callback = [](WGPUPopErrorScopeStatus status, WGPUErrorType type,
+                               WGPUStringView message, void* user, void* /*unused*/) {
+            if (status == WGPUPopErrorScopeStatus_Success && type == WGPUErrorType_NoError) return;
+            auto* error = static_cast<Caught*>(user);
+            error->failed = true;
+            error->message = toString(message);
+        };
+        if (!wait(wgpuDevicePopErrorScope(device, callback), UINT64_MAX)) caught.failed = true;
     }
-    *out = handle;
-    return Result::Ok;
+    Result result = Result::OutOfMemory;
+    if (caught.failed) {
+        log(LogLevel::Error, "%s", caught.message.c_str());
+        result = lost_ ? Result::DeviceLost : Result::InvalidArgument;
+    } else {
+        pipeline.status = Result::Ok;
+        *out = pipelines.add(pipeline);
+        if (*out) return Result::Ok;
+    }
+    if (pipeline.render) wgpuRenderPipelineRelease(pipeline.render);
+    if (pipeline.compute) wgpuComputePipelineRelease(pipeline.compute);
+    return result;
 }
 
 Result WebgpuDevice::createComputePipeline(const ComputePipelineDesc& desc, PipelineHandle* out) {
@@ -462,9 +493,14 @@ Result WebgpuDevice::createComputePipeline(const ComputePipelineDesc& desc, Pipe
     if (result == Result::Ok) result = createShaderModule(desc.shader, &module);
     info.layout = layout;
     info.compute.module = module;
-    PendingPipeline* pending = result == Result::Ok ? addPipeline() : nullptr;
-    if (pending) {
-        const PipelineHandle handle = pending->handle;
+    if (result == Result::Ok && canBlock_) {
+        catchErrors();
+        WebgpuPipeline pipeline;
+        pipeline.compute = wgpuDeviceCreateComputePipeline(device, &info);
+        result = finishPipeline(pipeline, out);
+    } else if (result == Result::Ok) {
+        PendingPipeline* pending = addPipeline(out);
+        if (!pending) result = Result::OutOfMemory;
         WGPUCreateComputePipelineAsyncCallbackInfo callback =
             WGPU_CREATE_COMPUTE_PIPELINE_ASYNC_CALLBACK_INFO_INIT;
         callback.mode = callbackMode();
@@ -475,10 +511,7 @@ Result WebgpuDevice::createComputePipeline(const ComputePipelineDesc& desc, Pipe
             pipeline.compute = native;
             pipelineReady(user, status, pipeline, message);
         };
-        result = finishPipeline(wgpuDeviceCreateComputePipelineAsync(device, &info, callback),
-                                handle, out);
-    } else if (result == Result::Ok) {
-        result = Result::OutOfMemory;
+        if (pending) wgpuDeviceCreateComputePipelineAsync(device, &info, callback);
     }
     if (module) wgpuShaderModuleRelease(module);
     if (layout) wgpuPipelineLayoutRelease(layout);
@@ -569,9 +602,14 @@ Result WebgpuDevice::createRenderPipeline(const RenderPipelineDesc& desc, Pipeli
         fragmentState.targets = targets;
         info.fragment = &fragmentState;
     }
-    PendingPipeline* pending = result == Result::Ok ? addPipeline() : nullptr;
-    if (pending) {
-        const PipelineHandle handle = pending->handle;
+    if (result == Result::Ok && canBlock_) {
+        catchErrors();
+        WebgpuPipeline pipeline;
+        pipeline.render = wgpuDeviceCreateRenderPipeline(device, &info);
+        result = finishPipeline(pipeline, out);
+    } else if (result == Result::Ok) {
+        PendingPipeline* pending = addPipeline(out);
+        if (!pending) result = Result::OutOfMemory;
         WGPUCreateRenderPipelineAsyncCallbackInfo callback =
             WGPU_CREATE_RENDER_PIPELINE_ASYNC_CALLBACK_INFO_INIT;
         callback.mode = callbackMode();
@@ -582,10 +620,7 @@ Result WebgpuDevice::createRenderPipeline(const RenderPipelineDesc& desc, Pipeli
             pipeline.render = native;
             pipelineReady(user, status, pipeline, message);
         };
-        result = finishPipeline(wgpuDeviceCreateRenderPipelineAsync(device, &info, callback),
-                                handle, out);
-    } else if (result == Result::Ok) {
-        result = Result::OutOfMemory;
+        if (pending) wgpuDeviceCreateRenderPipelineAsync(device, &info, callback);
     }
     if (fragment) wgpuShaderModuleRelease(fragment);
     if (vertex) wgpuShaderModuleRelease(vertex);

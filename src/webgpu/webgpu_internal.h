@@ -251,10 +251,11 @@ private:
     Result createPipelineLayout(const PipelineLayout& desc, WGPUPipelineLayout* out);
     Result createShaderModule(const ShaderCode& shader, WGPUShaderModule* out);
     bool shaderParsed(WGPUShaderModule module);
-    PendingPipeline* addPipeline();
+    PendingPipeline* addPipeline(PipelineHandle* out);
+    void catchErrors();
     static void pipelineReady(void* user, WGPUCreatePipelineAsyncStatus status,
                               WebgpuPipeline pipeline, WGPUStringView message);
-    Result finishPipeline(WGPUFuture future, PipelineHandle handle, PipelineHandle* out);
+    Result finishPipeline(WebgpuPipeline pipeline, PipelineHandle* out);
     Result startRead(WGPUCommandEncoder encoder, WGPUBuffer source, uint64_t offset, uint64_t size,
                      ReadFn fn, void* user);
     void finishRead(PendingRead* read, WGPUMapAsyncStatus status);
