@@ -6,6 +6,7 @@
 #include "gltf_demo.h"
 #include "gpu_driven.h"
 #include "headless.h"
+#include "mini_nanite.h"
 #include "mpm.h"
 #include "ocean.h"
 #include "scene_files.h"
@@ -16,9 +17,13 @@ namespace sf = sameframe;
 
 namespace {
 
-constexpr DemoInfo kDemos[] = {{"triangle", "Triangle"},        {"cube", "Spinning cubes"},
-                               {"gltf", "glTF scenes"},         {"gpu_driven", "Million rocks"},
-                               {"mpm", "Jelly, sand and snow"}, {"ocean", "Ocean"},
+constexpr DemoInfo kDemos[] = {{"triangle", "Triangle"},
+                               {"cube", "Spinning cubes"},
+                               {"gltf", "glTF scenes"},
+                               {"gpu_driven", "Million rocks"},
+                               {"mini_nanite", "Mini Nanite"},
+                               {"mpm", "Jelly, sand and snow"},
+                               {"ocean", "Ocean"},
                                {"shader", "Your own shader"}};
 
 }
@@ -53,6 +58,7 @@ const char* demoTitle(const std::string& name) {
 std::unique_ptr<Demo> makeDemo(const DemoOptions& options) {
     if (options.name == "cube") return std::make_unique<Cube>();
     if (options.name == "gpu_driven") return std::make_unique<GpuDriven>();
+    if (options.name == "mini_nanite") return std::make_unique<MiniNanite>();
     if (options.name == "mpm") return std::make_unique<Mpm>();
     if (options.name == "ocean") return std::make_unique<Ocean>();
     if (options.name == "shader") return std::make_unique<UserShader>(options.shader);

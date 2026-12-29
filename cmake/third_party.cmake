@@ -37,7 +37,24 @@ FetchContent_Declare(imgui
   GIT_SHALLOW ON
   SYSTEM)
 
+FetchContent_Declare(meshoptimizer
+  GIT_REPOSITORY https://github.com/zeux/meshoptimizer.git
+  GIT_TAG v1.3
+  GIT_SHALLOW ON
+  SYSTEM)
+
 FetchContent_MakeAvailable(sdl3 imgui)
+# MSVC can't use /O2 with some of the usual debug flags, so take them out for this one
+set(debug_flags "${CMAKE_CXX_FLAGS_DEBUG}")
+string(REGEX REPLACE "/(Ob0|Od|RTC1)" "" CMAKE_CXX_FLAGS_DEBUG "${CMAKE_CXX_FLAGS_DEBUG}")
+FetchContent_MakeAvailable(meshoptimizer)
+set(CMAKE_CXX_FLAGS_DEBUG "${debug_flags}")
+# it's far too slow to use in a debug build otherwise
+if(MSVC)
+  target_compile_options(meshoptimizer PRIVATE $<$<CONFIG:Debug>:/O2>)
+else()
+  target_compile_options(meshoptimizer PRIVATE $<$<CONFIG:Debug>:-O2>)
+endif()
 if(NOT EMSCRIPTEN)
   FetchContent_MakeAvailable(vulkan_headers volk vma)
 endif()

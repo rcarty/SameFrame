@@ -14,6 +14,7 @@ file(GLOB_RECURSE shader_files RELATIVE "${CMAKE_SOURCE_DIR}/shaders" CONFIGURE_
 list(FILTER shader_files EXCLUDE REGEX "^gpu_sort/")
 # WebGPU has no mesh shaders, so nothing would load these
 list(FILTER shader_files EXCLUDE REGEX "^gpu_driven_(mesh|meshlets|tasks)\\.slang$")
+list(FILTER shader_files EXCLUDE REGEX "^mini_nanite_(mesh|raster64)\\.slang$")
 foreach(file IN LISTS shader_files)
   string(REGEX REPLACE "\\.slang$" "" name "${file}")
   get_filename_component(folder "${web_shaders}/${file}" DIRECTORY)

@@ -24,8 +24,9 @@ namespace fs = std::filesystem;
 
 namespace {
 
-constexpr ReportDemo kDemos[] = {{"cube", 60},       {"shader", 60}, {"gltf", 60},
-                                 {"gpu_driven", 60}, {"mpm", 100},   {"ocean", 60}};
+constexpr ReportDemo kDemos[] = {{"cube", 60},       {"shader", 60},      {"gltf", 60},
+                                 {"gpu_driven", 60}, {"mini_nanite", 60}, {"mpm", 100},
+                                 {"ocean", 60}};
 
 struct FeatureName {
     sf::Feature feature;

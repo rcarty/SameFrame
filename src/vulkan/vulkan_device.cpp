@@ -377,6 +377,8 @@ Result VulkanDevice::createLogicalDevice(const DeviceDesc& desc) {
     use.core.features.samplerAnisotropy = VK_TRUE;
     use.core.features.fragmentStoresAndAtomics = have.core.features.fragmentStoresAndAtomics;
     use.core.features.shaderInt64 = have.core.features.shaderInt64;
+    // Slang asks for this when a fragment shader reads the ID from a mesh shader
+    if (meshes) use.core.features.geometryShader = have.core.features.geometryShader;
     use.v11.shaderDrawParameters = VK_TRUE;
     use.v12.timelineSemaphore = VK_TRUE;
     use.v12.hostQueryReset = VK_TRUE;

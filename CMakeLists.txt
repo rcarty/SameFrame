@@ -239,6 +239,8 @@ add_library(sameframe_demos STATIC
   app/backend.h
   app/chart.cpp
   app/chart.h
+  app/cluster_lods.cpp
+  app/cluster_lods.h
   app/cube.cpp
   app/cube.h
   app/data_files.cpp
@@ -276,6 +278,10 @@ add_library(sameframe_demos STATIC
   app/live_shader.h
   app/meshlets.cpp
   app/meshlets.h
+  app/mini_nanite.cpp
+  app/mini_nanite.h
+  app/mini_nanite_scene.cpp
+  app/mini_nanite_scene.h
   app/mpm.cpp
   app/mpm.h
   app/mpm_scene.cpp
@@ -317,7 +323,7 @@ add_library(sameframe_demos STATIC
   src/gpu_sort/sort_plan.h)
 target_include_directories(sameframe_demos PUBLIC app src)
 target_link_libraries(sameframe_demos PUBLIC sameframe_shader sameframe_image sameframe_camera imgui
-  PRIVATE gltf_libraries)
+  PRIVATE gltf_libraries meshoptimizer)
 if(EMSCRIPTEN)
   target_compile_definitions(sameframe_demos PRIVATE SAMEFRAME_DATA_DIR="" SAMEFRAME_BUILT_SHADER_DIR="/shaders")
 else()
@@ -457,6 +463,17 @@ add_executable(meshlet_test tests/meshlet_test.cpp)
 target_link_libraries(meshlet_test PRIVATE sameframe_demos)
 sameframe_options(meshlet_test)
 add_test(NAME meshlets COMMAND meshlet_test)
+
+add_executable(cluster_lods_test tests/cluster_lods_test.cpp)
+target_link_libraries(cluster_lods_test PRIVATE sameframe_demos)
+sameframe_options(cluster_lods_test)
+add_test(NAME cluster_lods COMMAND cluster_lods_test)
+
+add_executable(mini_nanite_test tests/mini_nanite_test.cpp)
+target_link_libraries(mini_nanite_test PRIVATE sameframe_demos)
+sameframe_options(mini_nanite_test)
+add_test(NAME mini_nanite COMMAND mini_nanite_test "${CMAKE_SOURCE_DIR}/shaders")
+set_tests_properties(mini_nanite PROPERTIES SKIP_RETURN_CODE 77)
 
 add_executable(rhi_test tests/rhi_test.cpp)
 target_link_libraries(rhi_test PRIVATE sameframe_demos)

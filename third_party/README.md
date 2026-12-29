@@ -20,6 +20,7 @@ Downloaded by CMake:
 | [Dawn](https://dawn.googlesource.com/dawn) | WebGPU on the desktop. Its download has Abseil and SPIRV-Tools in it | BSD |
 | [SDL](https://github.com/libsdl-org/SDL) | Windows and input | zlib |
 | [Dear ImGui](https://github.com/ocornut/imgui) | The panels | MIT |
+| [meshoptimizer](https://github.com/zeux/meshoptimizer) | Cuts up and simplifies meshes | MIT |
 | [Vulkan-Headers](https://github.com/KhronosGroup/Vulkan-Headers) | Vulkan's API | Apache 2.0 or MIT |
 | [volk](https://github.com/zeux/volk) | Loads Vulkan | MIT |
 | [VulkanMemoryAllocator](https://github.com/GPUOpen-LibrariesAndSDKs/VulkanMemoryAllocator) | Memory on Vulkan | MIT |
