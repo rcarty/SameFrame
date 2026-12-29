@@ -71,6 +71,7 @@ struct MetalPipeline {
 
 struct MetalTimestampHeap {
     id<MTL4CounterHeap> heap = nil;
+    id<MTLBuffer> filler = nil;
     uint32_t count = 0;
 };
 

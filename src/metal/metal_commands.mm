@@ -362,6 +362,10 @@ void MetalCommandList::beginComputePass(const ComputePassDesc& desc) {
             [compute_ writeTimestampWithGranularity:MTL4TimestampGranularityPrecise
                                            intoHeap:timer
                                             atIndex:timestamps_.beginIndex];
+            // the timestamp can be stale if the pass turns out to have no work
+            [compute_ fillBuffer:device_.timestampHeaps.get(timestamps_.heap)->filler
+                           range:NSMakeRange(0, sizeof(uint32_t))
+                           value:0];
         }
     }
     hasPipeline_ = false;

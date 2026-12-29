@@ -469,11 +469,14 @@ Result MetalDevice::createTimestampHeap(uint32_t count, TimestampHeapHandle* out
         NSError* error = nil;
         MetalTimestampHeap heap;
         heap.heap = [device newCounterHeapWithDescriptor:info error:&error];
+        heap.filler = [device newBufferWithLength:sizeof(uint32_t)
+                                          options:MTLResourceStorageModePrivate];
         heap.count = count;
-        if (!heap.heap) {
+        if (!heap.heap || !heap.filler) {
             log(LogLevel::Error, "can't make a timestamp heap: %s", errorText(error));
             return Result::OutOfMemory;
         }
+        makeResident(heap.filler);
         *out = timestampHeaps.add(heap);
     }
     return *out ? Result::Ok : Result::OutOfMemory;
@@ -610,6 +613,7 @@ void MetalDevice::destroy(TimestampHeapHandle handle) {
     MetalTimestampHeap item;
     if (timestampHeaps.remove(handle, &item)) {
         frames_[frameSlot_].garbage.objects.push_back(item.heap);
+        frames_[frameSlot_].garbage.allocations.push_back(item.filler);
     }
 }
 
