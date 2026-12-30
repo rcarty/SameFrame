@@ -30,12 +30,13 @@ class VsyncWait {
 public:
 #if defined(_WIN32)
     static constexpr bool kSupported = true;
+    ~VsyncWait();
 #else
     static constexpr bool kSupported = false;
+    ~VsyncWait() = default;
 #endif
 
     VsyncWait() = default;
-    ~VsyncWait();
     VsyncWait(const VsyncWait&) = delete;
     VsyncWait& operator=(const VsyncWait&) = delete;
 

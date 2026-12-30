@@ -34,8 +34,6 @@ void waitForBrowser() {}
 
 #if !defined(_WIN32)
 
-VsyncWait::~VsyncWait() = default;
-
 void VsyncWait::wait(SDL_Window* /*window*/) {}
 
 #endif
