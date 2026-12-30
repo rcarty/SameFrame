@@ -22,14 +22,10 @@ namespace {
 constexpr uint32_t kApiVersion = VK_API_VERSION_1_3;
 constexpr const char* kValidationLayer = "VK_LAYER_KHRONOS_validation";
 
-template <typename List>
-bool contains(const List& list, const char* name, const char* (*nameOf)(const void*)) {
-    return std::any_of(list.begin(), list.end(),
-                       [&](const auto& item) { return std::strcmp(nameOf(&item), name) == 0; });
-}
-
-const char* extensionName(const void* item) {
-    return static_cast<const VkExtensionProperties*>(item)->extensionName;
+bool hasExtension(const std::vector<VkExtensionProperties>& available, const char* name) {
+    return std::any_of(available.begin(), available.end(), [&](const VkExtensionProperties& item) {
+        return std::strcmp(item.extensionName, name) == 0;
+    });
 }
 
 int adapterScore(VkPhysicalDeviceType type) {
@@ -155,7 +151,7 @@ std::vector<VkExtensionProperties> deviceExtensions(VkPhysicalDevice physical) {
 bool hasRayQuery(VkPhysicalDevice physical) {
     const std::vector<VkExtensionProperties> available = deviceExtensions(physical);
     for (const char* name : kRayExtensions) {
-        if (!contains(available, name, extensionName)) return false;
+        if (!hasExtension(available, name)) return false;
     }
     FeatureChain have;
     have.link(true, false);
@@ -165,7 +161,7 @@ bool hasRayQuery(VkPhysicalDevice physical) {
 }
 
 bool hasMeshShader(VkPhysicalDevice physical) {
-    if (!contains(deviceExtensions(physical), VK_EXT_MESH_SHADER_EXTENSION_NAME, extensionName)) {
+    if (!hasExtension(deviceExtensions(physical), VK_EXT_MESH_SHADER_EXTENSION_NAME)) {
         return false;
     }
     FeatureChain have;
@@ -281,9 +277,9 @@ Result VulkanDevice::createInstance(const DeviceDesc& desc) {
         "VK_EXT_metal_surface"};
     std::vector<const char*> extensions;
     for (const char* name : kSurfaceExtensions) {
-        if (contains(available, name, extensionName)) extensions.push_back(name);
+        if (hasExtension(available, name)) extensions.push_back(name);
     }
-    hasDebugUtils = contains(available, VK_EXT_DEBUG_UTILS_EXTENSION_NAME, extensionName);
+    hasDebugUtils = hasExtension(available, VK_EXT_DEBUG_UTILS_EXTENSION_NAME);
     if (hasDebugUtils) extensions.push_back(VK_EXT_DEBUG_UTILS_EXTENSION_NAME);
 
     std::vector<const char*> enabledLayers;
@@ -409,16 +405,15 @@ Result VulkanDevice::createLogicalDevice(const DeviceDesc& desc) {
 
     std::vector<const char*> extensions;
     const std::vector<VkExtensionProperties> available = deviceExtensions(physical_);
-    hasSwapchain_ = contains(available, VK_KHR_SWAPCHAIN_EXTENSION_NAME, extensionName);
+    hasSwapchain_ = hasExtension(available, VK_KHR_SWAPCHAIN_EXTENSION_NAME);
     if (hasSwapchain_) extensions.push_back(VK_KHR_SWAPCHAIN_EXTENSION_NAME);
     constexpr const char* kPortability = "VK_KHR_portability_subset";
-    if (contains(available, kPortability, extensionName)) extensions.push_back(kPortability);
+    if (hasExtension(available, kPortability)) extensions.push_back(kPortability);
     // without this, signed % is undefined for negative numbers
     VkPhysicalDeviceMaintenance8FeaturesKHR maintenance8 = {};
     maintenance8.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MAINTENANCE_8_FEATURES_KHR;
     maintenance8.maintenance8 = VK_TRUE;
-    if (layerKnowsMaintenance8_ &&
-        contains(available, VK_KHR_MAINTENANCE_8_EXTENSION_NAME, extensionName)) {
+    if (layerKnowsMaintenance8_ && hasExtension(available, VK_KHR_MAINTENANCE_8_EXTENSION_NAME)) {
         extensions.push_back(VK_KHR_MAINTENANCE_8_EXTENSION_NAME);
         maintenance8.pNext = use.core.pNext;
         use.core.pNext = &maintenance8;
