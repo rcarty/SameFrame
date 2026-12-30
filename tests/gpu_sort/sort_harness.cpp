@@ -10,15 +10,6 @@ namespace {
 // fits the default transient memory
 constexpr size_t kChunkWords = size_t{2} << 20;
 
-struct Created {
-    sf::Result result = sf::Result::NotReady;
-    sf::Device* device = nullptr;
-};
-
-void onDevice(sf::Result result, sf::Device* device, void* user) {
-    *static_cast<Created*>(user) = {result, device};
-}
-
 void onRead(sf::Result result, const void* data, uint64_t size, void* user) {
     if (result != sf::Result::Ok) return;
     auto* out = static_cast<std::vector<uint32_t>*>(user);
@@ -26,13 +17,6 @@ void onRead(sf::Result result, const void* data, uint64_t size, void* user) {
     std::memcpy(out->data(), data, size);
 }
 
-}
-
-sf::Device* createDeviceNow(const sf::DeviceDesc& desc, sf::Result* result) {
-    Created created;
-    sf::createDevice(desc, onDevice, &created);
-    *result = created.result;
-    return created.device;
 }
 
 sf::Result createStorageBuffer(sf::Device& device, const char* name, uint64_t words,

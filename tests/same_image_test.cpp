@@ -6,7 +6,7 @@
 #include "camera_controllers.h"
 #include "demo.h"
 #include "image/compare.h"
-#include "test_adapter.h"
+#include "test_device.h"
 
 namespace sf = sameframe;
 
@@ -15,20 +15,6 @@ namespace {
 constexpr uint32_t kWidth = 426;
 constexpr uint32_t kHeight = 720;
 constexpr int kSkipped = 77;
-
-struct Created {
-    sf::Result result = sf::Result::NotReady;
-    sf::Device* device = nullptr;
-};
-
-void onLog(sf::LogLevel level, const char* message, void* user) {
-    std::fprintf(stderr, "%s\n", message);
-    if (level == sf::LogLevel::Error) ++*static_cast<int*>(user);
-}
-
-void onDevice(sf::Result result, sf::Device* device, void* user) {
-    *static_cast<Created*>(user) = {result, device};
-}
 
 // the grid covers the middle, and the corner is background
 bool looksRight(const sf::Image& image) {
@@ -84,13 +70,7 @@ int main(int argc, char** argv) {
     std::vector<sf::Device*> devices;
     for (const sf::Backend backend : sf::compiledBackends()) {
         const int errorsBefore = errors;
-        sf::DeviceDesc desc;
-        desc.backend = backend;
-        desc.log = onLog;
-        desc.adapterName = testAdapter();
-        desc.logUser = &errors;
-        Created created;
-        sf::createDevice(desc, onDevice, &created);
+        const CreatedDevice created = createTestDevice(backend, countErrors, &errors);
         if (created.device) {
             devices.push_back(created.device);
         } else if (created.result == sf::Result::Unsupported) {

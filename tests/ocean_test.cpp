@@ -13,7 +13,7 @@
 #include "image/compare.h"
 #include "ocean_waves.h"
 #include "shader_params.h"
-#include "test_adapter.h"
+#include "test_device.h"
 
 namespace sf = sameframe;
 
@@ -28,11 +28,6 @@ constexpr size_t kTexels = size_t{kOceanSize} * kOceanSize;
 constexpr double kTau = 6.28318530717958648;
 // far enough in that a phase kept as a float would be well off
 constexpr uint64_t kLateFrame = 1000003;
-
-void onLog(sf::LogLevel level, const char* message, void* user) {
-    std::fprintf(stderr, "%s\n", message);
-    if (level == sf::LogLevel::Error) ++*static_cast<int*>(user);
-}
 
 bool compile(sf::Device& device, sf::ShaderCompiler& compiler, const Demo& demo,
              std::vector<sf::ShaderProgram>* programs, std::vector<std::vector<uint8_t>>* params) {
@@ -238,18 +233,13 @@ int main(int argc, char** argv) {
     const std::vector<OceanWave> waves = makeOceanWaves();
     for (const sf::Backend backend : sf::compiledBackends()) {
         const int errorsBefore = errors;
-        sf::DeviceDesc desc;
-        desc.backend = backend;
-        desc.adapterName = testAdapter();
-        desc.log = onLog;
-        desc.logUser = &errors;
-        sf::Result result = sf::Result::NotReady;
-        if (sf::Device* device = createDeviceNow(desc, &result)) {
-            ok = testWaves(*device, compiler, waves) && ok;
-            ok = testPictures(*device, compiler, &first) && ok;
-            sf::destroyDevice(device);
+        const CreatedDevice created = createTestDevice(backend, countErrors, &errors);
+        if (created.device) {
+            ok = testWaves(*created.device, compiler, waves) && ok;
+            ok = testPictures(*created.device, compiler, &first) && ok;
+            sf::destroyDevice(created.device);
             ++tested;
-        } else if (result == sf::Result::Unsupported) {
+        } else if (created.result == sf::Result::Unsupported) {
             errors = errorsBefore;
         } else {
             ok = false;

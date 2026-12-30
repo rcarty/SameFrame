@@ -4,7 +4,7 @@
 #include <cstdlib>
 
 #include "backend.h"
-#include "test_adapter.h"
+#include "test_device.h"
 
 namespace sf = sameframe;
 
@@ -12,20 +12,6 @@ namespace {
 
 constexpr uint32_t kSize = 200;
 constexpr int kSkipped = 77;
-
-void onLog(sf::LogLevel level, const char* message, void* user) {
-    std::fprintf(stderr, "%s\n", message);
-    if (level == sf::LogLevel::Error) ++*static_cast<int*>(user);
-}
-
-struct Created {
-    sf::Result result = sf::Result::NotReady;
-    sf::Device* device = nullptr;
-};
-
-void onDevice(sf::Result result, sf::Device* device, void* user) {
-    *static_cast<Created*>(user) = {result, device};
-}
 
 bool near(const sf::Image& image, uint32_t x, uint32_t y, int r, int g, int b) {
     constexpr int kTolerance = 12;
@@ -42,17 +28,13 @@ bool near(const sf::Image& image, uint32_t x, uint32_t y, int r, int g, int b) {
 }
 
 int main(int argc, char** argv) {
-    sf::DeviceDesc desc;
-    if (argc != 3 || !parseBackend(argv[2], &desc.backend)) return 2;
+    sf::Backend backend = sf::Backend::Vulkan;
+    if (argc != 3 || !parseBackend(argv[2], &backend)) return 2;
     int errors = 0;
-    desc.log = onLog;
-    desc.adapterName = testAdapter();
-    desc.logUser = &errors;
-    Created created;
-    sf::createDevice(desc, onDevice, &created);
+    const CreatedDevice created = createTestDevice(backend, countErrors, &errors);
     if (created.result == sf::Result::Unsupported) return kSkipped;
     if (!created.device) return 1;
-    std::printf("%s on %s\n", backendName(desc.backend), created.device->caps().adapterName);
+    std::printf("%s on %s\n", backendName(backend), created.device->caps().adapterName);
 
     sf::ShaderCompiler compiler(argv[1]);
     bool ok = true;

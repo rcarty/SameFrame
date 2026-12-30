@@ -10,7 +10,7 @@
 #include "gpu_upload.h"
 #include "program_layout.h"
 #include "shader/shader_compiler.h"
-#include "test_adapter.h"
+#include "test_device.h"
 
 namespace sf = sameframe;
 
@@ -53,32 +53,9 @@ struct Vertex {
     float position[3] = {};
 };
 
-struct Log {
-    int errors = 0;
-    bool expected = false;
-};
-
-void onLog(sf::LogLevel level, const char* message, void* user) {
-    auto* log = static_cast<Log*>(user);
-    if (level == sf::LogLevel::Error) ++log->errors;
-    std::fprintf(stderr, "%s%s\n", log->expected ? "expected: " : "", message);
-}
-
 bool check(bool ok, const char* what) {
     if (!ok) std::fprintf(stderr, "FAILED: %s\n", what);
     return ok;
-}
-
-// true if the call fails and says why
-template <typename Fn>
-bool reportsError(Log& log, Fn fails) {
-    const int before = log.errors;
-    log.expected = true;
-    const bool failed = fails();
-    log.expected = false;
-    const bool reported = failed && log.errors > before;
-    log.errors = before;
-    return reported;
 }
 
 Ray down(float x, float y, uint32_t cull = CullNone, uint32_t mask = 0xff) {
@@ -131,7 +108,7 @@ sf::AccelInstance place(sf::AccelStructHandle bottomLevel, uint32_t id, float x,
 
 class RayQueryTest {
 public:
-    RayQueryTest(sf::Device& device, Log& log) : device_(device), log_(log) {}
+    RayQueryTest(sf::Device& device, TestLog& log) : device_(device), log_(log) {}
 
     bool run(const sf::ShaderProgram& program) {
         bool ok = createBuffers() && createAccelStructs() && createPipeline(program);
@@ -392,7 +369,7 @@ private:
     }
 
     sf::Device& device_;
-    Log& log_;
+    TestLog& log_;
     sf::BufferHandle vertices_;
     sf::BufferHandle indices_;
     sf::BufferHandle shortIndices_;
@@ -408,7 +385,7 @@ private:
     sf::BindGroupHandle group_;
 };
 
-bool testWithout(sf::Device& device, Log& log) {
+bool testWithout(sf::Device& device, TestLog& log) {
     sf::AccelStructDesc desc;
     desc.maxInstances = 1;
     sf::AccelStructHandle handle;
@@ -422,24 +399,21 @@ bool testWithout(sf::Device& device, Log& log) {
 }
 
 int main(int argc, char** argv) {
-    sf::DeviceDesc desc;
-    if (argc != 3 || !parseBackend(argv[2], &desc.backend)) return 2;
-    Log log;
-    desc.log = onLog;
-    desc.adapterName = testAdapter();
-    desc.logUser = &log;
-    sf::Result result = sf::Result::NotReady;
-    sf::Device* device = createDeviceNow(desc, &result);
-    if (result == sf::Result::Unsupported) return kSkipped;
-    if (!device) return 1;
-    const char* name = backendName(desc.backend);
+    sf::Backend backend = sf::Backend::Vulkan;
+    if (argc != 3 || !parseBackend(argv[2], &backend)) return 2;
+    TestLog log;
+    const CreatedDevice created = createTestDevice(backend, logErrors, &log);
+    if (created.result == sf::Result::Unsupported) return kSkipped;
+    if (!created.device) return 1;
+    sf::Device* const device = created.device;
+    const char* name = backendName(backend);
     bool ok = true;
     if (sf::hasAny(device->caps().features, sf::Feature::RayQuery)) {
         std::printf("%s has ray queries\n", name);
         sf::ShaderCompiler compiler(argv[1]);
         sf::ShaderProgram program;
         std::string messages;
-        ok = compiler.compile(desc.backend, "rhi_ray_query", &program, &messages);
+        ok = compiler.compile(backend, "rhi_ray_query", &program, &messages);
         std::fprintf(stderr, "%s", messages.c_str());
         ok = check(ok && messages.empty(), "compiles without warnings") &&
              RayQueryTest(*device, log).run(program);

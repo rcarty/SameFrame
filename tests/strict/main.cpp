@@ -6,18 +6,13 @@
 
 #include "backend.h"
 #include "strict/runner.h"
-#include "test_adapter.h"
+#include "test_device.h"
 
 namespace sf = sameframe;
 
 namespace {
 
 constexpr int kSkipped = 77;
-
-struct Created {
-    sf::Result result = sf::Result::NotReady;
-    sf::Device* device = nullptr;
-};
 
 struct Column {
     std::string name;
@@ -30,16 +25,6 @@ struct Options {
     bool broken = false;
     std::vector<sf::Backend> backends;
 };
-
-void onLog(sf::LogLevel level, const char* message, void* user) {
-    if (level != sf::LogLevel::Error) return;
-    auto* first = static_cast<std::string*>(user);
-    if (first->empty()) *first = message;
-}
-
-void onDevice(sf::Result result, sf::Device* device, void* user) {
-    *static_cast<Created*>(user) = {result, device};
-}
 
 std::vector<StrictTest> pickTests(const std::string& only) {
     std::vector<StrictTest> tests;
@@ -112,13 +97,7 @@ int main(int argc, char** argv) {
     bool ok = true;
     for (const sf::Backend backend : options.backends) {
         std::string error;
-        Created created;
-        sf::DeviceDesc desc;
-        desc.backend = backend;
-        desc.adapterName = testAdapter();
-        desc.log = onLog;
-        desc.logUser = &error;
-        sf::createDevice(desc, onDevice, &created);
+        const CreatedDevice created = createTestDevice(backend, keepFirstError, &error);
         if (created.result == sf::Result::Unsupported) continue;
         if (!created.device) {
             std::fprintf(stderr, "%s: %s\n", backendName(backend), error.c_str());

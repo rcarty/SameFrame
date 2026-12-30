@@ -4,7 +4,7 @@
 #include <string>
 
 #include "sameframe/rhi.h"
-#include "test_adapter.h"
+#include "test_device.h"
 
 namespace sf = sameframe;
 
@@ -14,7 +14,6 @@ constexpr int kSkipped = 77;
 
 struct State {
     sf::Device* device = nullptr;
-    sf::Result created = sf::Result::NotReady;
     std::string error;
 };
 
@@ -41,12 +40,6 @@ const Case kCases[] = {
 
 void onLog(sf::LogLevel level, const char* message, void* user) {
     if (level == sf::LogLevel::Error) static_cast<State*>(user)->error = message;
-}
-
-void onDevice(sf::Result result, sf::Device* device, void* user) {
-    auto* state = static_cast<State*>(user);
-    state->created = result;
-    state->device = device;
 }
 
 sf::ShaderCode shaderCode(const char* code, const char* entryPoint = "main") {
@@ -107,9 +100,10 @@ int main() {
         desc.nativeValidation = validation;
         desc.log = onLog;
         desc.logUser = &state;
-        sf::createDevice(desc, onDevice, &state);
-        if (state.created == sf::Result::Unsupported) return kSkipped;
-        if (state.created != sf::Result::Ok) return 1;
+        const CreatedDevice created = createDeviceNow(desc);
+        if (created.result == sf::Result::Unsupported) return kSkipped;
+        if (created.result != sf::Result::Ok) return 1;
+        state.device = created.device;
         std::printf("validation %s\n", validation ? "on" : "off");
         std::fflush(stdout);
         failures += testDerivative(state) ? 0 : 1;

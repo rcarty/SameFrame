@@ -16,7 +16,7 @@
 #include "live_shader.h"
 #include "sameframe/rhi.h"
 #include "shader_params.h"
-#include "test_adapter.h"
+#include "test_device.h"
 #include "widgets.h"
 
 namespace sf = sameframe;
@@ -32,20 +32,6 @@ void check(bool ok, const char* what) {
     if (ok) return;
     std::fprintf(stderr, "FAILED: %s\n", what);
     ++failures;
-}
-
-void onLog(sf::LogLevel level, const char* message, void* /*user*/) {
-    std::fprintf(stderr, "%s\n", message);
-    if (level == sf::LogLevel::Error) ++failures;
-}
-
-struct Created {
-    sf::Result result = sf::Result::NotReady;
-    sf::Device* device = nullptr;
-};
-
-void onDevice(sf::Result result, sf::Device* device, void* user) {
-    *static_cast<Created*>(user) = {result, device};
 }
 
 void write(const std::filesystem::path& path, const std::string& text) {
@@ -349,18 +335,15 @@ void testDraw(sf::Device& device, const std::string& shaderDir) {
 }
 
 int main(int argc, char** argv) {
-    sf::DeviceDesc desc;
-    if (argc != 3 || !parseBackend(argv[2], &desc.backend)) return 2;
-    desc.log = onLog;
-    desc.adapterName = testAdapter();
-    Created created;
-    sf::createDevice(desc, onDevice, &created);
+    sf::Backend backend = sf::Backend::Vulkan;
+    if (argc != 3 || !parseBackend(argv[2], &backend)) return 2;
+    const CreatedDevice created = createTestDevice(backend, countErrors, &failures);
     if (created.result == sf::Result::Unsupported) return kSkipped;
     if (!created.device) return 1;
-    std::printf("%s on %s\n", backendName(desc.backend), created.device->caps().adapterName);
+    std::printf("%s on %s\n", backendName(backend), created.device->caps().adapterName);
     testNames();
-    testReload(desc.backend, argv[1]);
-    testBrokenImport(desc.backend, argv[1]);
+    testReload(backend, argv[1]);
+    testBrokenImport(backend, argv[1]);
     testDraw(*created.device, argv[1]);
     sf::destroyDevice(created.device);
     return failures == 0 ? 0 : 1;

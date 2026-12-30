@@ -6,8 +6,6 @@
 #include "sameframe/rhi.h"
 
 // blocking helpers for tests and the benchmark
-sameframe::Device* createDeviceNow(const sameframe::DeviceDesc& desc, sameframe::Result* result);
-
 sameframe::Result createStorageBuffer(sameframe::Device& device, const char* name, uint64_t words,
                                       sameframe::BufferHandle* out);
 

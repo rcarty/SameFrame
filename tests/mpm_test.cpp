@@ -14,7 +14,7 @@
 #include "headless.h"
 #include "image/compare.h"
 #include "shader_params.h"
-#include "test_adapter.h"
+#include "test_device.h"
 
 namespace sf = sameframe;
 
@@ -37,11 +37,6 @@ struct Particle {
 static_assert(sizeof(Particle) == 192, "must match the shader");
 
 using Particles = std::vector<Particle>;
-
-void onLog(sf::LogLevel level, const char* message, void* user) {
-    std::fprintf(stderr, "%s\n", message);
-    if (level == sf::LogLevel::Error) ++*static_cast<int*>(user);
-}
 
 // a demo with somewhere to draw, so each test can pick its frames and material
 class Runner {
@@ -259,15 +254,10 @@ int main(int argc, char** argv) {
     std::vector<sf::Device*> devices;
     for (const sf::Backend backend : sf::compiledBackends()) {
         const int errorsBefore = errors;
-        sf::DeviceDesc desc;
-        desc.backend = backend;
-        desc.log = onLog;
-        desc.adapterName = testAdapter();
-        desc.logUser = &errors;
-        sf::Result result = sf::Result::NotReady;
-        if (sf::Device* device = createDeviceNow(desc, &result)) {
-            devices.push_back(device);
-        } else if (result == sf::Result::Unsupported) {
+        const CreatedDevice created = createTestDevice(backend, countErrors, &errors);
+        if (created.device) {
+            devices.push_back(created.device);
+        } else if (created.result == sf::Result::Unsupported) {
             errors = errorsBefore;
         } else {
             ok = false;

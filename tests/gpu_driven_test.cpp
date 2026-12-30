@@ -9,7 +9,7 @@
 #include "backend.h"
 #include "image/compare.h"
 #include "shader_params.h"
-#include "test_adapter.h"
+#include "test_device.h"
 
 namespace sf = sameframe;
 
@@ -24,11 +24,6 @@ constexpr uint32_t kObjects = 200000;
 constexpr uint64_t kFrames = 12;
 constexpr int kSkipped = 77;
 
-struct Created {
-    sf::Result result = sf::Result::NotReady;
-    sf::Device* device = nullptr;
-};
-
 struct Settings {
     bool occlusion = true;
     bool meshShaders = false;
@@ -38,15 +33,6 @@ struct Run {
     std::vector<sf::Image> images;
     std::vector<GpuDriven::Stats> stats;
 };
-
-void onLog(sf::LogLevel level, const char* message, void* user) {
-    std::fprintf(stderr, "%s\n", message);
-    if (level == sf::LogLevel::Error) ++*static_cast<int*>(user);
-}
-
-void onDevice(sf::Result result, sf::Device* device, void* user) {
-    *static_cast<Created*>(user) = {result, device};
-}
 
 void onRead(sf::Result result, const void* data, uint64_t /*size*/, void* user) {
     if (result != sf::Result::Ok) return;
@@ -264,13 +250,7 @@ int main(int argc, char** argv) {
     sf::ShaderCompiler compiler(argv[1]);
     for (const sf::Backend backend : sf::compiledBackends()) {
         const int errorsBefore = errors;
-        sf::DeviceDesc desc;
-        desc.backend = backend;
-        desc.adapterName = testAdapter();
-        desc.log = onLog;
-        desc.logUser = &errors;
-        Created created;
-        sf::createDevice(desc, onDevice, &created);
+        const CreatedDevice created = createTestDevice(backend, countErrors, &errors);
         if (created.device) {
             ok = testDevice(*created.device, compiler, &first) && ok;
             sf::destroyDevice(created.device);

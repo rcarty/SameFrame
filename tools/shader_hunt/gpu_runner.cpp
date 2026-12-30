@@ -7,6 +7,7 @@
 #include "backend.h"
 #include "gpu_upload.h"
 #include "program_layout.h"
+#include "test_device.h"
 
 namespace sf = sameframe;
 
@@ -19,20 +20,6 @@ constexpr uint64_t kOutputBytes = uint64_t{kThreads} * kOutputs * sizeof(uint32_
 // padding can make a struct up to four times bigger
 constexpr uint64_t kScratchBytes = uint64_t{kThreads} * kMaxWords * 4 * sizeof(uint32_t);
 constexpr const char* kEntry = "hunt";
-
-struct Created {
-    sf::Result result = sf::Result::NotReady;
-    sf::Device* device = nullptr;
-};
-
-void onLog(sf::LogLevel level, const char* message, void* user) {
-    auto* first = static_cast<std::string*>(user);
-    if (level == sf::LogLevel::Error && first->empty()) *first = message;
-}
-
-void onDevice(sf::Result result, sf::Device* device, void* user) {
-    *static_cast<Created*>(user) = {result, device};
-}
 
 void onRead(sf::Result result, const void* data, uint64_t size, void* user) {
     if (result != sf::Result::Ok) return;
@@ -57,14 +44,13 @@ const char* stageName(Stage stage) {
 std::unique_ptr<GpuRunner> GpuRunner::create(sf::Backend backend, const char* adapter,
                                              bool validate) {
     std::unique_ptr<GpuRunner> runner(new GpuRunner());
-    Created created;
     sf::DeviceDesc desc;
     desc.backend = backend;
     desc.adapterName = adapter;
     desc.nativeValidation = validate;
-    desc.log = onLog;
+    desc.log = keepFirstError;
     desc.logUser = &runner->error_;
-    sf::createDevice(desc, onDevice, &created);
+    const CreatedDevice created = createDeviceNow(desc);
     runner->device_ = created.device;
     if (created.device && runner->makeBuffers()) return runner;
     if (created.result != sf::Result::Unsupported) {

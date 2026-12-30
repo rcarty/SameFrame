@@ -9,7 +9,7 @@
 #include <vector>
 
 #include "private_paths.h"
-#include "test_adapter.h"
+#include "test_device.h"
 
 namespace sf = sameframe;
 namespace fs = std::filesystem;
@@ -26,20 +26,13 @@ void check(bool ok, const char* what) {
 }
 
 struct Target {
-    sf::Device* device = nullptr;
-    sf::Result result = sf::Result::NotReady;
+    CreatedDevice created;
     std::string lastError;
 };
 
 void onLog(sf::LogLevel level, const char* message, void* user) {
     std::fprintf(stderr, "%s\n", message);
     if (level == sf::LogLevel::Error) static_cast<Target*>(user)->lastError = message;
-}
-
-void onDevice(sf::Result result, sf::Device* device, void* user) {
-    auto* target = static_cast<Target*>(user);
-    target->result = result;
-    target->device = device;
 }
 
 std::string read(const fs::path& path) {
@@ -98,20 +91,16 @@ int main(int argc, char** argv) {
     std::vector<Target> targets(sf::compiledBackends().count);
     std::vector<CheckDevice> devices;
     for (size_t i = 0; i < targets.size(); ++i) {
-        sf::DeviceDesc desc;
-        desc.backend = sf::compiledBackends()[i];
-        desc.adapterName = testAdapter();
-        desc.log = onLog;
-        desc.logUser = &targets[i];
-        sf::createDevice(desc, onDevice, &targets[i]);
-        if (targets[i].device) {
-            devices.push_back({targets[i].device, &targets[i].lastError});
+        Target& target = targets[i];
+        target.created = createTestDevice(sf::compiledBackends()[i], onLog, &target);
+        if (target.created.device) {
+            devices.push_back({target.created.device, &target.lastError});
         } else {
-            check(targets[i].result == sf::Result::Unsupported, "makes a device");
+            check(target.created.result == sf::Result::Unsupported, "makes a device");
         }
     }
     if (!devices.empty()) testReport(devices, argv[1]);
-    for (Target& target : targets) sf::destroyDevice(target.device);
+    for (Target& target : targets) sf::destroyDevice(target.created.device);
     if (failures > 0) return 1;
     return devices.empty() ? kSkipped : 0;
 }

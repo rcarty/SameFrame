@@ -8,7 +8,7 @@
 #include <vector>
 
 #include "camera_controllers.h"
-#include "test_adapter.h"
+#include "test_device.h"
 
 namespace sf = sameframe;
 namespace fs = std::filesystem;
@@ -27,8 +27,7 @@ void check(bool ok, const std::string& what) {
 }
 
 struct Target {
-    sf::Device* device = nullptr;
-    sf::Result result = sf::Result::NotReady;
+    CreatedDevice created;
     std::string lastError;
     int errors = 0;
 };
@@ -39,12 +38,6 @@ void onLog(sf::LogLevel level, const char* message, void* user) {
     auto* target = static_cast<Target*>(user);
     target->lastError = message;
     ++target->errors;
-}
-
-void onDevice(sf::Result result, sf::Device* device, void* user) {
-    auto* target = static_cast<Target*>(user);
-    target->result = result;
-    target->device = device;
 }
 
 void write(const fs::path& path, const std::string& text) {
@@ -288,14 +281,10 @@ int main(int argc, char** argv) {
     std::vector<Target> targets(sf::compiledBackends().count);
     std::vector<CheckDevice> devices;
     for (size_t i = 0; i < targets.size(); ++i) {
-        sf::DeviceDesc desc;
-        desc.backend = sf::compiledBackends()[i];
-        desc.adapterName = testAdapter();
-        desc.log = onLog;
-        desc.logUser = &targets[i];
-        sf::createDevice(desc, onDevice, &targets[i]);
-        if (targets[i].device) devices.push_back({targets[i].device, &targets[i].lastError});
-        if (targets[i].result == sf::Result::Unsupported) targets[i].errors = 0;
+        Target& target = targets[i];
+        target.created = createTestDevice(sf::compiledBackends()[i], onLog, &target);
+        if (target.created.device) devices.push_back({target.created.device, &target.lastError});
+        if (target.created.result == sf::Result::Unsupported) target.errors = 0;
     }
     const bool skipped = devices.size() < 2;
     if (!skipped) {
@@ -311,7 +300,7 @@ int main(int argc, char** argv) {
         fs::remove_all(folder, error);
     }
     for (Target& target : targets) {
-        sf::destroyDevice(target.device);
+        sf::destroyDevice(target.created.device);
         failures += target.errors;
     }
     if (failures > 0) return 1;

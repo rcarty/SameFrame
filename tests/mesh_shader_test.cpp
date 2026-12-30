@@ -8,7 +8,7 @@
 #include "gpu_upload.h"
 #include "program_layout.h"
 #include "shader/shader_compiler.h"
-#include "test_adapter.h"
+#include "test_device.h"
 
 namespace sf = sameframe;
 
@@ -29,23 +29,12 @@ struct Push {
     uint32_t blue = kBlue;
 };
 
-struct Log {
-    int errors = 0;
-    bool expected = false;
-};
-
-void onLog(sf::LogLevel level, const char* message, void* user) {
-    auto* log = static_cast<Log*>(user);
-    if (level == sf::LogLevel::Error) ++log->errors;
-    std::fprintf(stderr, "%s%s\n", log->expected ? "expected: " : "", message);
-}
-
 bool check(bool ok, const char* what) {
     if (!ok) std::fprintf(stderr, "FAILED: %s\n", what);
     return ok;
 }
 
-bool testWithout(sf::Device& device, Log& log) {
+bool testWithout(sf::Device& device, TestLog& log) {
     const uint8_t code[8] = {};
     sf::RenderPipelineDesc desc;
     desc.name = "mesh";
@@ -268,24 +257,21 @@ private:
 }
 
 int main(int argc, char** argv) {
-    sf::DeviceDesc desc;
-    if (argc != 3 || !parseBackend(argv[2], &desc.backend)) return 2;
-    Log log;
-    desc.log = onLog;
-    desc.adapterName = testAdapter();
-    desc.logUser = &log;
-    sf::Result result = sf::Result::NotReady;
-    sf::Device* device = createDeviceNow(desc, &result);
-    if (result == sf::Result::Unsupported) return kSkipped;
-    if (!device) return 1;
-    const char* name = backendName(desc.backend);
+    sf::Backend backend = sf::Backend::Vulkan;
+    if (argc != 3 || !parseBackend(argv[2], &backend)) return 2;
+    TestLog log;
+    const CreatedDevice created = createTestDevice(backend, logErrors, &log);
+    if (created.result == sf::Result::Unsupported) return kSkipped;
+    if (!created.device) return 1;
+    sf::Device* const device = created.device;
+    const char* name = backendName(backend);
     bool ok = true;
     if (sf::hasAny(device->caps().features, sf::Feature::MeshShader)) {
         std::printf("%s has mesh shaders\n", name);
         sf::ShaderCompiler compiler(argv[1]);
         sf::ShaderProgram program;
         std::string messages;
-        ok = compiler.compile(desc.backend, "rhi_mesh", &program, &messages);
+        ok = compiler.compile(backend, "rhi_mesh", &program, &messages);
         std::fprintf(stderr, "%s", messages.c_str());
         ok = check(ok && messages.empty(), "compiles without warnings") &&
              MeshShaderTest(*device).run(program);

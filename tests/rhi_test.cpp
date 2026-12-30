@@ -9,7 +9,7 @@
 #include <vector>
 
 #include "backend.h"
-#include "test_adapter.h"
+#include "test_device.h"
 
 namespace sf = sameframe;
 
@@ -31,7 +31,6 @@ struct Vertex {
 
 struct Test {
     sf::Device* device = nullptr;
-    sf::Result created = sf::Result::NotReady;
     std::string shaders;
     int failures = 0;
 };
@@ -40,17 +39,6 @@ void check(Test& test, bool ok, const char* what) {
     if (ok) return;
     std::fprintf(stderr, "FAILED: %s\n", what);
     ++test.failures;
-}
-
-void onLog(sf::LogLevel level, const char* message, void* user) {
-    std::fprintf(stderr, "%s\n", message);
-    if (level == sf::LogLevel::Error) ++static_cast<Test*>(user)->failures;
-}
-
-void onDevice(sf::Result result, sf::Device* device, void* user) {
-    auto* test = static_cast<Test*>(user);
-    test->created = result;
-    test->device = device;
 }
 
 template <typename T>
@@ -624,17 +612,15 @@ void testDepthPasses(Test& test) {
 }
 
 int main(int argc, char** argv) {
-    sf::DeviceDesc desc;
-    if (argc != 3 || !parseBackend(argv[2], &desc.backend)) return 2;
+    sf::Backend backend = sf::Backend::Vulkan;
+    if (argc != 3 || !parseBackend(argv[2], &backend)) return 2;
     Test test;
     test.shaders = argv[1];
-    desc.log = onLog;
-    desc.adapterName = testAdapter();
-    desc.logUser = &test;
-    sf::createDevice(desc, onDevice, &test);
-    if (test.created == sf::Result::Unsupported) return kSkipped;
-    if (!test.device) return 1;
-    std::printf("%s on %s\n", backendName(desc.backend), test.device->caps().adapterName);
+    const CreatedDevice created = createTestDevice(backend, countErrors, &test.failures);
+    if (created.result == sf::Result::Unsupported) return kSkipped;
+    if (!created.device) return 1;
+    test.device = created.device;
+    std::printf("%s on %s\n", backendName(backend), test.device->caps().adapterName);
     // first, as the bug it looks for only shows on a new device
     testDepthPasses(test);
     testCompute(test);

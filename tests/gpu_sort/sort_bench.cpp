@@ -6,6 +6,7 @@
 #include <string>
 #include <vector>
 
+#include "../test_device.h"
 #include "backend.h"
 #include "gpu_sort.h"
 #include "sort_cases.h"
@@ -229,8 +230,7 @@ int main(int argc, char** argv) {
         desc.rhiValidation = false;
         desc.nativeValidation = false;
         desc.log = onLog;
-        sf::Result created = sf::Result::NotReady;
-        sf::Device* device = createDeviceNow(desc, &created);
+        sf::Device* const device = createDeviceNow(desc).device;
         if (!device) {
             std::printf("%s isn't available\n", backendName(backend));
             continue;

@@ -12,7 +12,7 @@
 #include "backend.h"
 #include "sameframe/rhi.h"
 #include "shader_params.h"
-#include "test_adapter.h"
+#include "test_device.h"
 
 namespace sf = sameframe;
 
@@ -26,20 +26,6 @@ void check(bool ok, const char* what) {
     if (ok) return;
     std::fprintf(stderr, "FAILED: %s\n", what);
     ++failures;
-}
-
-void onLog(sf::LogLevel level, const char* message, void* user) {
-    std::fprintf(stderr, "%s\n", message);
-    if (level == sf::LogLevel::Error) ++*static_cast<int*>(user);
-}
-
-struct Created {
-    sf::Result result = sf::Result::NotReady;
-    sf::Device* device = nullptr;
-};
-
-void onDevice(sf::Result result, sf::Device* device, void* user) {
-    *static_cast<Created*>(user) = {result, device};
 }
 
 void testNumbers() {
@@ -141,13 +127,7 @@ int main(int argc, char** argv) {
     std::vector<sf::Device*> devices;
     for (const sf::Backend backend : sf::compiledBackends()) {
         const int before = failures;
-        sf::DeviceDesc desc;
-        desc.backend = backend;
-        desc.adapterName = testAdapter();
-        desc.log = onLog;
-        desc.logUser = &failures;
-        Created created;
-        sf::createDevice(desc, onDevice, &created);
+        const CreatedDevice created = createTestDevice(backend, countErrors, &failures);
         if (created.device) devices.push_back(created.device);
         if (created.result == sf::Result::Unsupported) failures = before;
     }

@@ -3,7 +3,7 @@
 #include <string>
 #include <vector>
 
-#include "../test_adapter.h"
+#include "../test_device.h"
 #include "backend.h"
 #include "gpu_sort.h"
 #include "sort_cases.h"
@@ -17,11 +17,6 @@ constexpr int kSkipped = 77;
 constexpr uint32_t kGuardWords = 64;
 constexpr uint32_t kPoison = 0xdeadbeef;
 constexpr size_t kMaxRepeated = 8192;
-
-void onLog(sf::LogLevel level, const char* message, void* user) {
-    std::fprintf(stderr, "%s\n", message);
-    if (level == sf::LogLevel::Error) ++*static_cast<int*>(user);
-}
 
 // puts words at the start of a buffer, and fills the rest and a guard with poison
 sf::Result fill(sf::Device& device, sf::BufferHandle buffer, uint32_t size,
@@ -118,8 +113,8 @@ bool runCase(sf::Device& device, const GpuSort& sort, const sf::SortCase& test, 
 }
 
 int main(int argc, char** argv) {
-    sf::DeviceDesc desc;
-    if (argc != 3 || !parseBackend(argv[2], &desc.backend)) return 2;
+    sf::Backend backend = sf::Backend::Vulkan;
+    if (argc != 3 || !parseBackend(argv[2], &backend)) return 2;
     std::vector<sf::SortCase> cases = sf::makeSortCases();
     if (cases.empty()) return 1;
     if (!splitsEvenly()) {
@@ -128,14 +123,11 @@ int main(int argc, char** argv) {
     }
 
     int errors = 0;
-    desc.log = onLog;
-    desc.adapterName = testAdapter();
-    desc.logUser = &errors;
-    sf::Result created = sf::Result::NotReady;
-    sf::Device* device = createDeviceNow(desc, &created);
-    if (created == sf::Result::Unsupported) return kSkipped;
-    if (!device) return 1;
-    std::printf("%s on %s\n", backendName(desc.backend), device->caps().adapterName);
+    const CreatedDevice created = createTestDevice(backend, countErrors, &errors);
+    if (created.result == sf::Result::Unsupported) return kSkipped;
+    if (!created.device) return 1;
+    sf::Device* const device = created.device;
+    std::printf("%s on %s\n", backendName(backend), device->caps().adapterName);
 
     int failed = 0;
     GpuSort sort;

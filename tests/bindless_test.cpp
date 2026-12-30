@@ -7,7 +7,7 @@
 #include "gpu_upload.h"
 #include "program_layout.h"
 #include "shader/shader_compiler.h"
-#include "test_adapter.h"
+#include "test_device.h"
 
 namespace sf = sameframe;
 
@@ -31,21 +31,10 @@ struct Push {
     uint32_t padding = 0;
 };
 
-struct Log {
-    int errors = 0;
-    bool expected = false;
-};
-
 struct Image {
     sf::TextureHandle texture;
     sf::TextureViewHandle view;
 };
-
-void onLog(sf::LogLevel level, const char* message, void* user) {
-    auto* log = static_cast<Log*>(user);
-    if (level == sf::LogLevel::Error) ++log->errors;
-    std::fprintf(stderr, "%s%s\n", log->expected ? "expected: " : "", message);
-}
 
 bool check(bool ok, const char* what) {
     if (!ok) std::fprintf(stderr, "FAILED: %s\n", what);
@@ -72,19 +61,7 @@ void destroyImage(sf::Device& device, const Image& image) {
     device.destroy(image.texture);
 }
 
-// true if the call fails and says why
-template <typename Fn>
-bool reportsError(Log& log, Fn fails) {
-    const int before = log.errors;
-    log.expected = true;
-    const bool failed = fails();
-    log.expected = false;
-    const bool reported = failed && log.errors > before;
-    log.errors = before;
-    return reported;
-}
-
-bool testWithout(sf::Device& device, Log& log) {
+bool testWithout(sf::Device& device, TestLog& log) {
     const Image image = makeImage(device, 1, sf::TextureUsage::Sampled);
     const bool ok =
         check(reportsError(log, [&] { return !device.bindlessIndex(image.view, false); }),
@@ -93,7 +70,7 @@ bool testWithout(sf::Device& device, Log& log) {
     return ok;
 }
 
-bool testIndices(sf::Device& device, Log& log) {
+bool testIndices(sf::Device& device, TestLog& log) {
     const Image image = makeImage(device, 1, sf::TextureUsage::Sampled | sf::TextureUsage::Storage);
     const Image other = makeImage(device, 1, sf::TextureUsage::Sampled);
     const uint64_t index = device.bindlessIndex(image.view, false).value;
@@ -247,24 +224,21 @@ bool testShader(sf::Device& device, const sf::ShaderProgram& program) {
 }
 
 int main(int argc, char** argv) {
-    sf::DeviceDesc desc;
-    if (argc != 3 || !parseBackend(argv[2], &desc.backend)) return 2;
-    Log log;
-    desc.log = onLog;
-    desc.adapterName = testAdapter();
-    desc.logUser = &log;
-    sf::Result result = sf::Result::NotReady;
-    sf::Device* device = createDeviceNow(desc, &result);
-    if (result == sf::Result::Unsupported) return kSkipped;
-    if (!device) return 1;
-    const char* name = backendName(desc.backend);
+    sf::Backend backend = sf::Backend::Vulkan;
+    if (argc != 3 || !parseBackend(argv[2], &backend)) return 2;
+    TestLog log;
+    const CreatedDevice created = createTestDevice(backend, logErrors, &log);
+    if (created.result == sf::Result::Unsupported) return kSkipped;
+    if (!created.device) return 1;
+    sf::Device* const device = created.device;
+    const char* name = backendName(backend);
     bool ok = true;
     if (sf::hasAny(device->caps().features, sf::Feature::Bindless)) {
         std::printf("%s has bindless\n", name);
         sf::ShaderCompiler compiler(argv[1]);
         sf::ShaderProgram program;
         std::string messages;
-        ok = compiler.compile(desc.backend, "rhi_bindless", &program, &messages);
+        ok = compiler.compile(backend, "rhi_bindless", &program, &messages);
         std::fprintf(stderr, "%s", messages.c_str());
         ok = testIndices(*device, log) && ok;
         ok = ok && testShader(*device, program);
