@@ -47,15 +47,24 @@ If they don't match, `result` has everything you need for a bug report: the shad
 
 ## Build it
 
-You need CMake 3.25, Ninja and a C++17 compiler. On Windows they all come with Visual Studio 2022, and `tools\vsdev` puts them on the PATH for one command, such as `tools\vsdev cmake --preset release`. On a Mac you also need the [Vulkan SDK](https://vulkan.lunarg.com/sdk/home). On Ubuntu:
+You need CMake 3.25, Ninja and a C++17 compiler. On Windows they all come with Visual Studio 2022, and `tools\vsdev` puts them on the PATH for one command, such as `tools\vsdev cmake --preset release`. On a Mac, get the [Vulkan SDK](https://vulkan.lunarg.com/sdk/home), then the rest with [Homebrew](https://brew.sh):
 
 ```sh
-sudo apt install cmake ninja-build g++ libx11-dev libxcursor-dev libxext-dev libxfixes-dev libxi-dev libxkbcommon-dev libxrandr-dev libxss-dev libxtst-dev
+xcode-select --install
+brew install cmake ninja
+```
+
+On Ubuntu:
+
+```sh
+sudo apt install git cmake ninja-build g++ libx11-dev libxcursor-dev libxext-dev libxfixes-dev libxi-dev libxkbcommon-dev libxrandr-dev libxss-dev libxtst-dev
 ```
 
 Then, on any of them:
 
 ```sh
+git clone https://github.com/rcarty/rc-sameframe.git
+cd rc-sameframe
 cmake --preset release
 cmake --build --preset release
 build/release/sameframe
@@ -69,7 +78,7 @@ OpenGL needs version 4.6, or 4.5 with a few extensions, on Windows or Linux. It 
 
 ### Working on it
 
-Use the debug preset, which checks for mistakes as it runs. It needs the [Vulkan SDK](https://vulkan.lunarg.com/sdk/home), clang-format and clang-tidy too.
+Use the debug preset, which checks for mistakes as it runs. It needs the [Vulkan SDK](https://vulkan.lunarg.com/sdk/home), clang-format and clang-tidy too. On a Mac, the last two come with `brew install llvm`, which you then add to your PATH.
 
 ```sh
 git config core.hooksPath .githooks   # once per clone, checks each push
