@@ -355,7 +355,9 @@ private:
     VmaAllocator allocator_ = nullptr;
     VkSemaphore timeline_ = VK_NULL_HANDLE;
     bool hasSwapchain_ = false;
+    bool hasLatestReady_ = false;
     bool layerKnowsMaintenance8_ = true;  // older validation layers report it as an error
+    bool layerKnowsLatestReady_ = true;   // and this
 
     std::vector<VkDescriptorPool> descriptorPools_;
     std::mutex descriptorMutex_;

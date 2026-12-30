@@ -77,7 +77,7 @@ Result WebgpuDevice::createSurface(const SurfaceDesc& desc, SurfaceHandle* out) 
         }
         if (!desc.vsync) {
             for (const WGPUPresentMode wanted :
-                 {WGPUPresentMode_Mailbox, WGPUPresentMode_Immediate}) {
+                 {WGPUPresentMode_Immediate, WGPUPresentMode_Mailbox}) {
                 if (contains(limits.presentModes, limits.presentModeCount, wanted)) {
                     surface.presentMode = wanted;
                 }

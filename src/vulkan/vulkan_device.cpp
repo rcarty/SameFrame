@@ -290,6 +290,7 @@ Result VulkanDevice::createInstance(const DeviceDesc& desc) {
         if (layer != layerList.end()) {
             enabledLayers.push_back(kValidationLayer);
             layerKnowsMaintenance8_ = layer->specVersion >= VK_MAKE_API_VERSION(0, 1, 4, 305);
+            layerKnowsLatestReady_ = layer->specVersion >= VK_MAKE_API_VERSION(0, 1, 4, 321);
         } else {
             log(LogLevel::Warning, "Vulkan validation layer not found, install the Vulkan SDK");
         }
@@ -417,6 +418,23 @@ Result VulkanDevice::createLogicalDevice(const DeviceDesc& desc) {
         extensions.push_back(VK_KHR_MAINTENANCE_8_EXTENSION_NAME);
         maintenance8.pNext = use.core.pNext;
         use.core.pNext = &maintenance8;
+    }
+    // shows the newest frame at each refresh, in step with the other APIs
+    VkPhysicalDevicePresentModeFifoLatestReadyFeaturesKHR latestReady = {};
+    latestReady.sType =
+        VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PRESENT_MODE_FIFO_LATEST_READY_FEATURES_KHR;
+    if (hasSwapchain_ && layerKnowsLatestReady_ &&
+        hasExtension(available, VK_KHR_PRESENT_MODE_FIFO_LATEST_READY_EXTENSION_NAME)) {
+        VkPhysicalDeviceFeatures2 supported = {};
+        supported.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2;
+        supported.pNext = &latestReady;
+        vkGetPhysicalDeviceFeatures2(physical_, &supported);
+        hasLatestReady_ = latestReady.presentModeFifoLatestReady != VK_FALSE;
+    }
+    if (hasLatestReady_) {
+        extensions.push_back(VK_KHR_PRESENT_MODE_FIFO_LATEST_READY_EXTENSION_NAME);
+        latestReady.pNext = use.core.pNext;
+        use.core.pNext = &latestReady;
     }
     if (rays) {
         extensions.insert(extensions.end(), std::begin(kRayExtensions), std::end(kRayExtensions));

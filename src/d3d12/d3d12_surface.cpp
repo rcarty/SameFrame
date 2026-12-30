@@ -22,7 +22,6 @@ Result D3D12Device::createSurface(const SurfaceDesc& desc, SurfaceHandle* out) {
     info.Scaling = DXGI_SCALING_STRETCH;
     info.SwapEffect = DXGI_SWAP_EFFECT_FLIP_DISCARD;
     info.AlphaMode = DXGI_ALPHA_MODE_IGNORE;
-    info.Flags = hasTearing_ ? DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING : 0;
     HWND window = static_cast<HWND>(desc.window.window);
     ComPtr<IDXGISwapChain1> created;
     Result result = check(
@@ -100,9 +99,8 @@ Result D3D12Device::resizeSurface(SurfaceHandle handle, uint32_t width, uint32_t
     }
     releaseImages(*surface);
     surface->outdated = true;
-    const UINT flags = hasTearing_ ? DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING : 0;
     const Result result =
-        check(surface->swapchain->ResizeBuffers(0, width, height, DXGI_FORMAT_UNKNOWN, flags),
+        check(surface->swapchain->ResizeBuffers(0, width, height, DXGI_FORMAT_UNKNOWN, 0),
               "ResizeBuffers");
     return result == Result::Ok ? wrapImages(*surface) : result;
 }
@@ -142,9 +140,7 @@ Result D3D12Device::present(SurfaceHandle handle) {
         log(LogLevel::Error, "present() needs an acquired image that a submit has drawn to");
         return Result::InvalidArgument;
     }
-    const UINT flags = !surface->vsync && hasTearing_ ? DXGI_PRESENT_ALLOW_TEARING : 0;
-    const Result result =
-        check(surface->swapchain->Present(surface->vsync ? 1 : 0, flags), "Present");
+    const Result result = check(surface->swapchain->Present(surface->vsync ? 1 : 0, 0), "Present");
     surface->acquired = false;
     return result == Result::Ok ? signal() : result;
 }

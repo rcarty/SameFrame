@@ -150,7 +150,9 @@ Result VulkanDevice::createSwapchain(VulkanSurface& surface) {
     VkPresentModeKHR mode = VK_PRESENT_MODE_FIFO_KHR;
     if (!surface.vsync) {
         for (const VkPresentModeKHR wanted :
-             {VK_PRESENT_MODE_IMMEDIATE_KHR, VK_PRESENT_MODE_MAILBOX_KHR}) {
+             {VK_PRESENT_MODE_IMMEDIATE_KHR, VK_PRESENT_MODE_MAILBOX_KHR,
+              VK_PRESENT_MODE_FIFO_LATEST_READY_KHR}) {
+            if (wanted == VK_PRESENT_MODE_FIFO_LATEST_READY_KHR && !hasLatestReady_) continue;
             if (std::find(modes.begin(), modes.end(), wanted) != modes.end()) mode = wanted;
         }
     }

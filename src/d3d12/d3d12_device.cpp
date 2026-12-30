@@ -120,7 +120,7 @@ Result D3D12Device::init(const DeviceDesc& desc) {
 
 Result D3D12Device::createFactory(const DeviceDesc& desc) {
     // a private device, as Dawn would share a normal one and stop at its debug messages
-    Result result =
+    const Result result =
         check(D3D12GetInterface(CLSID_D3D12DeviceFactory, IID_PPV_ARGS(&deviceFactory_)),
               "D3D12GetInterface");
     if (result != Result::Ok) return result;
@@ -135,13 +135,7 @@ Result D3D12Device::createFactory(const DeviceDesc& desc) {
                 "D3D12 debug layer not found, check the D3D12 folder by the exe");
         }
     }
-    result = check(CreateDXGIFactory2(0, IID_PPV_ARGS(&factory_)), "CreateDXGIFactory2");
-    if (result != Result::Ok) return result;
-    BOOL tearing = FALSE;
-    hasTearing_ = SUCCEEDED(factory_->CheckFeatureSupport(DXGI_FEATURE_PRESENT_ALLOW_TEARING,
-                                                          &tearing, sizeof(tearing))) &&
-                  tearing;
-    return Result::Ok;
+    return check(CreateDXGIFactory2(0, IID_PPV_ARGS(&factory_)), "CreateDXGIFactory2");
 }
 
 Result D3D12Device::pickAdapter(const DeviceDesc& desc) {

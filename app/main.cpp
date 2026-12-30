@@ -391,6 +391,8 @@ bool placePanes(const Panes& panes, const App& app) {
     return ok;
 }
 
+bool sharesVsync(const Panes& panes) { return VsyncWait::kSupported && panes.size() > 1; }
+
 bool drawPanes(const Panes& panes, const App& app, bool capture) {
     bool ok = true;
     PaneFrame frame = {app.frame, app.params, app.ui};
@@ -398,6 +400,12 @@ bool drawPanes(const Panes& panes, const App& app, bool capture) {
     // each one draws the whole picture, and the others cover what it isn't showing
     for (const auto& pane : panes) {
         if (pane->layout().visible) ok = ok && pane->draw(frame);
+    }
+    if (sharesVsync(panes)) {
+        // so they all show together, however long each one takes
+        for (const auto& pane : panes) {
+            if (pane->layout().visible) pane->device().waitIdle();
+        }
     }
     for (const auto& pane : panes) pane->applyLayout();
     for (const auto& pane : panes) {
@@ -448,6 +456,8 @@ bool runLoop(App& app, const Panes& panes, const Options& options, sf::ShaderCom
     bool checked = false;
     std::chrono::steady_clock::time_point nextShaderCheck;
     while (app.running && (options.frames == 0 || drawn < options.frames)) {
+        // before the input, so the picture uses the newest
+        if (sharesVsync(panes)) app.vsync.wait(app.window);
         SDL_Event event;
         while (SDL_PollEvent(&event)) handleEvent(app, event);
         if ((SDL_GetWindowFlags(app.window) & SDL_WINDOW_MINIMIZED) != 0) {
@@ -505,12 +515,13 @@ bool runLoop(App& app, const Panes& panes, const Options& options, sf::ShaderCom
 
 bool openPanes(SDL_Window* window, const Panes& panes) {
     const bool child = panes.size() > 1;
+    const bool vsync = !sharesVsync(panes);
     int width = 0;
     int height = 0;
     SDL_GetWindowSizeInPixels(window, &width, &height);
     for (const auto& pane : panes) {
         if (pane->openWindow(window, static_cast<uint32_t>(width), static_cast<uint32_t>(height),
-                             child)) {
+                             child, vsync)) {
             continue;
         }
         std::fprintf(stderr, "can't open a pane for %s\n", backendName(pane->backend()));

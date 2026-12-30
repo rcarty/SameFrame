@@ -429,7 +429,6 @@ private:
     ComPtr<D3D12MA::Allocator> allocator_;
     ComPtr<ID3D12InfoQueue1> infoQueue_;
     DWORD messageCookie_ = 0;
-    bool hasTearing_ = false;
 
     BufferHandle transientBuffer_;
     char* transientMapped_ = nullptr;

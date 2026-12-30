@@ -16,6 +16,7 @@
 #include "shader_params.h"
 #include "timing.h"
 #include "ui.h"
+#include "window.h"
 
 using Panes = std::vector<std::unique_ptr<Pane>>;
 
@@ -54,6 +55,7 @@ struct App {
     bool startsTiming = false;  // once the panes have moved
     bool showsTimes = false;
     bool running = true;
+    VsyncWait vsync;
 
     // a shader of your own is always compared, even without the heat maps
     bool compares() const {

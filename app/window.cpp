@@ -3,6 +3,7 @@
 #if defined(_WIN32)
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
+#include <dxgi.h>
 #include <windows.h>
 #elif defined(__EMSCRIPTEN__)
 #include <emscripten.h>
@@ -28,6 +29,14 @@ bool nativeWindow(SDL_Window* window, sf::NativeWindow* out) {
 #else
 
 void waitForBrowser() {}
+
+#endif
+
+#if !defined(_WIN32)
+
+VsyncWait::~VsyncWait() = default;
+
+void VsyncWait::wait(SDL_Window* /*window*/) {}
 
 #endif
 
@@ -64,6 +73,42 @@ bool nativeWindow(SDL_Window* window, sf::NativeWindow* out) {
 
 namespace {
 
+IDXGIOutput* findOutput(HMONITOR monitor) {
+    IDXGIFactory1* factory = nullptr;
+    if (FAILED(CreateDXGIFactory1(IID_PPV_ARGS(&factory)))) return nullptr;
+    IDXGIOutput* found = nullptr;
+    IDXGIAdapter1* adapter = nullptr;
+    for (UINT i = 0; !found && factory->EnumAdapters1(i, &adapter) == S_OK; ++i) {
+        IDXGIOutput* output = nullptr;
+        for (UINT j = 0; !found && adapter->EnumOutputs(j, &output) == S_OK; ++j) {
+            DXGI_OUTPUT_DESC desc = {};
+            if (SUCCEEDED(output->GetDesc(&desc)) && desc.Monitor == monitor) {
+                found = output;
+            } else {
+                output->Release();
+            }
+        }
+        adapter->Release();
+    }
+    factory->Release();
+    return found;
+}
+
+// the time between two pictures on this screen
+std::chrono::steady_clock::duration refreshPeriod(IDXGIOutput* output) {
+    DXGI_OUTPUT_DESC desc = {};
+    DEVMODEW mode = {};
+    mode.dmSize = sizeof(mode);
+    DWORD rate = 0;
+    if (output && SUCCEEDED(output->GetDesc(&desc)) &&
+        EnumDisplaySettingsW(desc.DeviceName, ENUM_CURRENT_SETTINGS, &mode)) {
+        rate = mode.dmDisplayFrequency;
+    }
+    if (rate <= 1) rate = 60;  // 0 and 1 mean the default
+    return std::chrono::duration_cast<std::chrono::steady_clock::duration>(
+        std::chrono::duration<double>(1.0 / rate));
+}
+
 constexpr const wchar_t* kChildClass = L"SameFramePane";
 
 LRESULT CALLBACK childProc(HWND window, UINT message, WPARAM wparam, LPARAM lparam) {
@@ -88,6 +133,38 @@ void resize(const sf::NativeWindow& window, uint32_t width, uint32_t height) {
                  static_cast<int>(height), SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
 }
 
+}
+
+VsyncWait::~VsyncWait() {
+    if (output_) output_->Release();
+}
+
+void VsyncWait::wait(SDL_Window* window) {
+    constexpr uint32_t kFallback = 16;  // milliseconds
+    sf::NativeWindow native;
+    if (!nativeWindow(window, &native)) return;
+    HMONITOR monitor =
+        MonitorFromWindow(static_cast<HWND>(native.window), MONITOR_DEFAULTTONEAREST);
+    if (monitor != monitor_ || !output_) {
+        if (output_) output_->Release();
+        output_ = findOutput(monitor);
+        monitor_ = monitor;
+        period_ = refreshPeriod(output_);
+    }
+    const auto now = std::chrono::steady_clock::now();
+    if (now - last_ >= period_) {
+        last_ = now;
+        return;
+    }
+    if (output_ && SUCCEEDED(output_->WaitForVBlank())) {
+        last_ = std::chrono::steady_clock::now();
+        return;
+    }
+    // the screen was unplugged or changed
+    if (output_) output_->Release();
+    output_ = nullptr;
+    SDL_Delay(kFallback);
+    last_ = std::chrono::steady_clock::now();
 }
 
 bool createChildWindow(SDL_Window* parent, uint32_t width, uint32_t height, ChildWindow* out) {

@@ -61,7 +61,7 @@ sf::Result Pane::createDevice() {
     return deviceResult_;
 }
 
-bool Pane::openWindow(SDL_Window* parent, uint32_t width, uint32_t height, bool child) {
+bool Pane::openWindow(SDL_Window* parent, uint32_t width, uint32_t height, bool child, bool vsync) {
     width_ = width;
     height_ = height;
     if (child) {
@@ -74,6 +74,7 @@ bool Pane::openWindow(SDL_Window* parent, uint32_t width, uint32_t height, bool 
     desc.window = window_.content;
     desc.width = width;
     desc.height = height;
+    desc.vsync = vsync;
     timer_.keepFrames(kFramesKept);
     return timer_.init(*device_) == sf::Result::Ok &&
            device_->createSurface(desc, &surface_) == sf::Result::Ok;

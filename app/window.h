@@ -2,9 +2,12 @@
 
 #include <SDL3/SDL.h>
 
+#include <chrono>
 #include <cstdint>
 
 #include "sameframe/rhi.h"
+
+struct IDXGIOutput;
 
 // in the main window's pixels
 struct Rect {
@@ -21,6 +24,32 @@ struct Rect {
 
 // a browser only shows a frame once the page gets control back, and does nothing elsewhere
 void waitForBrowser();
+
+// one wait for every pane, as they drift apart when each has its own queue for the screen
+class VsyncWait {
+public:
+#if defined(_WIN32)
+    static constexpr bool kSupported = true;
+#else
+    static constexpr bool kSupported = false;
+#endif
+
+    VsyncWait() = default;
+    ~VsyncWait();
+    VsyncWait(const VsyncWait&) = delete;
+    VsyncWait& operator=(const VsyncWait&) = delete;
+
+    // waits for the screen that the window is on, unless the last frame was already too slow
+    void wait(SDL_Window* window);
+
+#if defined(_WIN32)
+private:
+    void* monitor_ = nullptr;
+    IDXGIOutput* output_ = nullptr;
+    std::chrono::steady_clock::duration period_ = {};
+    std::chrono::steady_clock::time_point last_;
+#endif
+};
 
 bool nativeWindow(SDL_Window* window, sameframe::NativeWindow* out);
 

@@ -373,6 +373,7 @@ if(UNIX AND NOT APPLE)
 elseif(WIN32)
   # so paths can have any letters in them
   target_sources(sameframe PRIVATE app/utf8.manifest)
+  target_link_libraries(sameframe PRIVATE dxgi)
 elseif(APPLE)
   target_sources(sameframe PRIVATE app/window_mac.mm)
   set_source_files_properties(app/window_mac.mm PROPERTIES COMPILE_OPTIONS -fobjc-arc)

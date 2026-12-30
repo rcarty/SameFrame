@@ -41,7 +41,7 @@ public:
 
     sameframe::Result createDevice();
     // a child window if `child` is set, or else the main window
-    bool openWindow(SDL_Window* parent, uint32_t width, uint32_t height, bool child);
+    bool openWindow(SDL_Window* parent, uint32_t width, uint32_t height, bool child, bool vsync);
     // the size of the main window, which every pane has
     bool resize(uint32_t width, uint32_t height);
     void setLayout(const PaneLayout& layout);
