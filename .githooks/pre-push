@@ -26,7 +26,7 @@ while read -r _ local_sha _ remote_sha; do
         message=$(git log -1 --format=%B "$sha")
         short=$(git log -1 --format='%h %s' "$sha")
         [ "$(printf '%s\n' "$message" | wc -l)" -eq 1 ] || fail "commit message has more than one line: $short"
-        [ -z "$(git ls-tree "$sha" -- docs)" ] || fail "docs/ is for local planning notes, take it out of: $short"
+        [ -z "$(git ls-tree "$sha" -- docs)" ] || fail "docs/ is only for local files, take it out of: $short"
         printf '%s\n' "$message" | head -n 1 | grep -Eq "$pattern" || fail "not a conventional commit: $short"
     done
 done
