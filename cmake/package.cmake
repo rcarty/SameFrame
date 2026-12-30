@@ -31,7 +31,7 @@ install(FILES app/report.html DESTINATION data/app COMPONENT download)
 install(DIRECTORY tests/strict DESTINATION data/tests COMPONENT download FILES_MATCHING PATTERN *.slang)
 install(DIRECTORY ${CMAKE_BINARY_DIR}/shaders/ DESTINATION data/built_shaders COMPONENT download
   PATTERN *.d EXCLUDE PATTERN rhi_* EXCLUDE)
-install(FILES README.md USAGE.md BUGS.md LICENSE DESTINATION . COMPONENT download)
+install(FILES README.md USAGE.md LICENSE DESTINATION . COMPONENT download)
 install(DIRECTORY .github/images DESTINATION .github COMPONENT download)
 
 function(licence name file)
