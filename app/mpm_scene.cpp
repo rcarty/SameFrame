@@ -31,8 +31,6 @@ private:
     uint32_t state_;
 };
 
-float mix(float a, float b, float t) { return a + (b - a) * t; }
-
 float hash(int x, int y, int z) {
     uint32_t h = static_cast<uint32_t>(x) * 374761393u + static_cast<uint32_t>(y) * 668265263u +
                  static_cast<uint32_t>(z) * 1274126177u;
@@ -50,10 +48,10 @@ float noise(sf::Vec3 p) {
     const float w = smooth(p.Z - static_cast<float>(z));
     float layers[2];
     for (int k = 0; k < 2; ++k) {
-        layers[k] = mix(mix(hash(x, y, z + k), hash(x + 1, y, z + k), u),
-                        mix(hash(x, y + 1, z + k), hash(x + 1, y + 1, z + k), u), v);
+        layers[k] = sf::mix(sf::mix(hash(x, y, z + k), hash(x + 1, y, z + k), u),
+                            sf::mix(hash(x, y + 1, z + k), hash(x + 1, y + 1, z + k), u), v);
     }
-    return mix(layers[0], layers[1], w);
+    return sf::mix(layers[0], layers[1], w);
 }
 
 float layeredNoise(sf::Vec3 p) {
@@ -76,8 +74,8 @@ sf::Vec3 marble(sf::Vec3 p) {
                        layeredNoise(p * 0.8f + sf::vec3(5.0f, 0.0f, 0.0f)) * 6.0f;
     const float vein = std::pow(1.0f - std::abs(std::sin(wave)), 14.0f) * 0.85f;
     const float stone = 0.9f + (layeredNoise(p * 6.0f) - 0.5f) * 0.12f;
-    return sf::vec3(mix(stone * 0.93f, 0.25f, vein), mix(stone * 0.92f, 0.5f, vein),
-                    mix(stone * 0.9f, 0.78f, vein));
+    return sf::vec3(sf::mix(stone * 0.93f, 0.25f, vein), sf::mix(stone * 0.92f, 0.5f, vein),
+                    sf::mix(stone * 0.9f, 0.78f, vein));
 }
 
 float lightOn(sf::Vec3 normal) {

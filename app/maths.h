@@ -3,6 +3,8 @@
 #define HANDMADE_MATH_USE_RADIANS
 #include <HandmadeMath/HandmadeMath.h>
 
+#include <algorithm>
+
 // right-handed, Y up, metres, radians, column-major
 namespace sameframe {
 
@@ -15,6 +17,13 @@ using Quat = HMM_Quat;
 constexpr float kPi = 3.14159265358979f;
 
 constexpr float radians(float degrees) { return degrees * (kPi / 180.0f); }
+
+constexpr float mix(float a, float b, float t) { return a + (b - a) * t; }
+
+inline float smoothstep(float low, float high, float x) {
+    const float t = std::clamp((x - low) / (high - low), 0.0f, 1.0f);
+    return t * t * (3.0f - 2.0f * t);
+}
 
 inline Vec2 vec2(float x, float y) { return HMM_V2(x, y); }
 inline Vec3 vec3(float x, float y, float z) { return HMM_V3(x, y, z); }

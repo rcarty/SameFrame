@@ -7,6 +7,8 @@
 #include <thread>
 #include <utility>
 
+#include "noise.h"
+
 namespace sf = sameframe;
 
 namespace {
@@ -14,47 +16,11 @@ namespace {
 constexpr uint32_t kAroundPerDetail = 10;
 constexpr float kSpacing = 1.9f;
 
-uint32_t hash(uint32_t x, uint32_t y, uint32_t z) {
-    uint32_t h = x * 0x8da6b343u ^ y * 0xd8163841u ^ z * 0xcb1ab31fu;
-    h = (h ^ h >> 15) * 0x2c1b3c6du;
-    h = (h ^ h >> 12) * 0x297a2d39u;
-    return h ^ h >> 15;
-}
-
-float random(uint32_t x, uint32_t y, uint32_t z) {
-    return static_cast<float>(hash(x, y, z) >> 8) / 16777216.0f;
-}
-
-float mix(float a, float b, float t) { return a + (b - a) * t; }
-
-float smoothstep(float low, float high, float x) {
-    const float t = std::clamp((x - low) / (high - low), 0.0f, 1.0f);
-    return t * t * (3.0f - 2.0f * t);
-}
-
-// smooth noise from 0 to 1
-float noise(sf::Vec3 p, uint32_t seed) {
-    int cell[3] = {};
-    float t[3] = {};
-    for (int i = 0; i < 3; ++i) {
-        const float low = std::floor(p.Elements[i]);
-        cell[i] = static_cast<int>(low);
-        t[i] = smoothstep(0.0f, 1.0f, p.Elements[i] - low);
-    }
-    const auto edge = [&](int dy, int dz) {
-        const auto y = static_cast<uint32_t>(cell[1] + dy);
-        const auto z = static_cast<uint32_t>(cell[2] + dz) + seed * 101;
-        return mix(random(static_cast<uint32_t>(cell[0]), y, z),
-                   random(static_cast<uint32_t>(cell[0] + 1), y, z), t[0]);
-    };
-    return mix(mix(edge(0, 0), edge(1, 0), t[1]), mix(edge(0, 1), edge(1, 1), t[1]), t[2]);
-}
-
 float layers(sf::Vec3 p, uint32_t seed, int count) {
     float sum = 0.0f;
     float weight = 0.5f;
     for (int i = 0; i < count; ++i) {
-        sum += weight * noise(p, seed + static_cast<uint32_t>(i));
+        sum += weight * sf::noise(p, seed + static_cast<uint32_t>(i));
         p = p * 2.03f;
         weight *= 0.5f;
     }
@@ -93,9 +59,9 @@ float scales(const Place& at) {
         const float edge = 2.1f - 1.5f * side * side - down;
         if (edge <= 0.0f) continue;
         const float ridge = 0.06f * std::exp(-side * side * 60.0f);
-        const float ribs = 0.012f * std::sin(side * 40.0f) * smoothstep(0.0f, 0.5f, edge);
+        const float ribs = 0.012f * std::sin(side * 40.0f) * sf::smoothstep(0.0f, 0.5f, edge);
         height = std::max(height, 0.05f + down * 0.085f + ridge + ribs -
-                                      0.03f * (1.0f - smoothstep(0.0f, 0.25f, edge)));
+                                      0.03f * (1.0f - sf::smoothstep(0.0f, 0.25f, edge)));
     }
     return height;
 }
@@ -104,22 +70,23 @@ float scales(const Place& at) {
 float bands(const Place& at) {
     const float band = at.along * 30.0f;
     const float inside = fraction(band);
-    const float rim = smoothstep(0.02f, 0.08f, inside) * (1.0f - smoothstep(0.92f, 0.98f, inside));
+    const float rim =
+        sf::smoothstep(0.02f, 0.08f, inside) * (1.0f - sf::smoothstep(0.92f, 0.98f, inside));
     if (std::fmod(std::floor(band), 3.0f) < 0.5f) return 0.10f * rim + 0.02f;
     const float a = fraction(at.around * 8.0f + inside) - 0.5f;
     const float b = fraction(at.around * 8.0f - inside) - 0.5f;
     const float diamond = 1.0f - 2.0f * std::max(std::abs(a), std::abs(b));
-    const float groove = smoothstep(0.0f, 0.3f, diamond);
-    const float bead = 1.0f - smoothstep(0.0f, 0.25f, 1.0f - diamond);
+    const float groove = sf::smoothstep(0.0f, 0.3f, diamond);
+    const float bead = 1.0f - sf::smoothstep(0.0f, 0.25f, 1.0f - diamond);
     return rim * (0.02f + 0.06f * groove + 0.07f * diamond + 0.03f * bead);
 }
 
 // weathered stone with cracks
 float stone(const Place& at) {
     const float broad = layers(at.smooth * 5.0f, 11, 3);
-    const float crack = std::abs(noise(at.smooth * 9.0f, 21) - 0.5f) +
-                        0.4f * std::abs(noise(at.smooth * 21.0f, 31) - 0.5f);
-    return broad * 0.5f - 0.16f * (1.0f - smoothstep(0.0f, 0.09f, crack));
+    const float crack = std::abs(sf::noise(at.smooth * 9.0f, 21) - 0.5f) +
+                        0.4f * std::abs(sf::noise(at.smooth * 21.0f, 31) - 0.5f);
+    return broad * 0.5f - 0.16f * (1.0f - sf::smoothstep(0.0f, 0.09f, crack));
 }
 
 struct Shape {
@@ -264,7 +231,7 @@ void makeInstances(NaniteScene& scene, uint32_t count) {
         const uint32_t row = i / side;
         const uint32_t column = i % side;
         uint32_t used = 0;
-        const auto next = [&] { return random(row, column, 500 + used++); };
+        const auto next = [&] { return sf::random(row, column, 500 + used++); };
         SculptureInstance instance;
         const float x = static_cast<float>(column) - middle + (row % 2 == 0 ? 0.0f : 0.5f);
         const float z = (static_cast<float>(row) - middle) * 0.87f;
@@ -273,14 +240,14 @@ void makeInstances(NaniteScene& scene, uint32_t count) {
         instance.center[1] =
             2.2f * std::sin(instance.center[0] * 0.11f) * std::cos(instance.center[2] * 0.09f) +
             (next() - 0.5f) * 1.6f;
-        instance.radius = mix(0.95f, 1.35f, next());
+        instance.radius = sf::mix(0.95f, 1.35f, next());
         instance.axis[0] = next() * 2.0f - 1.0f;
         instance.axis[1] = next() * 2.0f - 1.0f;
         instance.turn = next();
-        instance.turnsPerSecond = mix(-0.05f, 0.05f, next());
+        instance.turnsPerSecond = sf::mix(-0.05f, 0.05f, next());
         instance.mesh = std::min(static_cast<uint32_t>(next() * kSculptures), kSculptures - 1);
-        instance.material = hash(row, column, 900) >> 8;
-        instance.shade = mix(0.8f, 1.1f, next());
+        instance.material = sf::hash(row, column, 900) >> 8;
+        instance.shade = sf::mix(0.8f, 1.1f, next());
         scene.instances.push_back(instance);
         scene.triangleCount += scene.sculptures[instance.mesh].triangleCount;
     }

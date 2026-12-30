@@ -5,7 +5,7 @@
 #include <unordered_map>
 #include <utility>
 
-#include "maths.h"
+#include "noise.h"
 
 namespace sf = sameframe;
 
@@ -21,55 +21,16 @@ constexpr uint32_t kPlanetMaterial = kRingMaterials - 1;
 constexpr uint32_t kRockDetail = 4;
 constexpr uint32_t kPlanetDetail = 6;
 
-uint32_t hash(uint32_t x, uint32_t y, uint32_t z) {
-    uint32_t h = x * 0x8da6b343u ^ y * 0xd8163841u ^ z * 0xcb1ab31fu;
-    h = (h ^ h >> 15) * 0x2c1b3c6du;
-    h = (h ^ h >> 12) * 0x297a2d39u;
-    return h ^ h >> 15;
-}
-
-// the same numbers everywhere, unlike the ones in <random>
 class Random {
 public:
     explicit Random(uint32_t seed) : seed_(seed) {}
-    float next() { return static_cast<float>(hash(seed_, ++count_, 77) >> 8) / 16777216.0f; }
+    float next() { return sf::random(seed_, ++count_, 77); }
     float between(float low, float high) { return low + (high - low) * next(); }
 
 private:
     uint32_t seed_ = 0;
     uint32_t count_ = 0;
 };
-
-float smooth(float t) { return t * t * (3.0f - 2.0f * t); }
-
-float smoothstep(float low, float high, float x) {
-    return smooth(std::clamp((x - low) / (high - low), 0.0f, 1.0f));
-}
-
-float mix(float a, float b, float t) { return a + (b - a) * t; }
-
-float corner(int x, int y, int z, uint32_t seed) {
-    const uint32_t h = hash(static_cast<uint32_t>(x), static_cast<uint32_t>(y),
-                            static_cast<uint32_t>(z) + seed * 101);
-    return static_cast<float>(h >> 8) / 16777216.0f;
-}
-
-// smooth noise from 0 to 1
-float noise(sf::Vec3 p, uint32_t seed) {
-    const float fx = std::floor(p.X);
-    const float fy = std::floor(p.Y);
-    const float fz = std::floor(p.Z);
-    const int x = static_cast<int>(fx);
-    const int y = static_cast<int>(fy);
-    const int z = static_cast<int>(fz);
-    const float tx = smooth(p.X - fx);
-    const float ty = smooth(p.Y - fy);
-    const float tz = smooth(p.Z - fz);
-    const auto edge = [&](int dy, int dz) {
-        return mix(corner(x, y + dy, z + dz, seed), corner(x + 1, y + dy, z + dz, seed), tx);
-    };
-    return mix(mix(edge(0, 0), edge(1, 0), ty), mix(edge(0, 1), edge(1, 1), ty), tz);
-}
 
 struct Sphere {
     std::vector<sf::Vec3> points;
@@ -139,16 +100,16 @@ Rock makeRock(uint32_t seed) {
 }
 
 sf::Vec3 rockPoint(const Rock& rock, sf::Vec3 direction) {
-    const float broad = noise(direction * 1.4f + sf::vec3(9.0f, 5.0f, 7.0f), rock.seed);
-    const float ridges = 1.0f - std::abs(noise(direction * 2.7f, rock.seed + 1) * 2.0f - 1.0f);
-    const float fine = noise(direction * 6.5f, rock.seed + 2);
+    const float broad = sf::noise(direction * 1.4f + sf::vec3(9.0f, 5.0f, 7.0f), rock.seed);
+    const float ridges = 1.0f - std::abs(sf::noise(direction * 2.7f, rock.seed + 1) * 2.0f - 1.0f);
+    const float fine = sf::noise(direction * 6.5f, rock.seed + 2);
     float height = 0.55f + broad * 0.55f + ridges * 0.16f + fine * 0.07f;
     for (int i = 0; i < 7; ++i) {
         const float away = sf::length(direction - rock.craters[i]) / rock.craterSizes[i];
         // a bowl with a raised edge
-        height -= 0.16f * rock.craterSizes[i] * (1.0f - smoothstep(0.3f, 1.0f, away));
-        height += 0.05f * rock.craterSizes[i] * smoothstep(0.7f, 1.0f, away) *
-                  (1.0f - smoothstep(1.0f, 1.3f, away));
+        height -= 0.16f * rock.craterSizes[i] * (1.0f - sf::smoothstep(0.3f, 1.0f, away));
+        height += 0.05f * rock.craterSizes[i] * sf::smoothstep(0.7f, 1.0f, away) *
+                  (1.0f - sf::smoothstep(1.0f, 1.3f, away));
     }
     return direction * height * rock.stretch;
 }
@@ -235,8 +196,8 @@ void makeMeshlets(RingScene& scene) {
 
 // like ringDensity() in gpu_driven_shading.slang
 float ringDensity(float t) {
-    const float edges = smoothstep(0.0f, 0.04f, t) * (1.0f - smoothstep(0.9f, 1.0f, t));
-    const float gap = 1.0f - 0.95f * (1.0f - smoothstep(0.02f, 0.035f, std::abs(t - 0.62f)));
+    const float edges = sf::smoothstep(0.0f, 0.04f, t) * (1.0f - sf::smoothstep(0.9f, 1.0f, t));
+    const float gap = 1.0f - 0.95f * (1.0f - sf::smoothstep(0.02f, 0.035f, std::abs(t - 0.62f)));
     const float ripples = 0.75f + 0.25f * std::sin(t * 70.0f) * std::sin(t * 23.0f + 1.0f);
     return edges * gap * ripples;
 }
@@ -247,7 +208,7 @@ RingObject makeRockObject(Random& random) {
     // more room further out
     do {
         t = random.next();
-        distance = mix(kRingInner, kRingOuter, t);
+        distance = sf::mix(kRingInner, kRingOuter, t);
     } while (random.next() * kRingOuter > ringDensity(t) * distance);
     const float angle = random.between(0.0f, 2.0f * sf::kPi);
     const float side = random.next() + random.next() + random.next() - 1.5f;
@@ -288,7 +249,7 @@ void makeObjects(RingScene& scene, uint32_t count) {
     }
     for (uint32_t i = 0; i < kRingBands; ++i) {
         const float distance =
-            mix(kRingInner, kRingOuter, (static_cast<float>(i) + 0.5f) / kRingBands);
+            sf::mix(kRingInner, kRingOuter, (static_cast<float>(i) + 0.5f) / kRingBands);
         scene.bandTurnsPerSecond[i] = 0.004f * std::pow(kRingInner / distance, 1.5f);
     }
 }
@@ -304,18 +265,18 @@ std::vector<float> makeField(uint32_t seed, uint32_t cells, int octaves) {
         for (uint32_t y = 0; y < kSize; ++y) {
             const float fy = static_cast<float>(y) * scale;
             const auto cellY = static_cast<uint32_t>(fy);
-            const float ty = smooth(fy - static_cast<float>(cellY));
+            const float ty = sf::smoothstep(0.0f, 1.0f, fy - static_cast<float>(cellY));
             for (uint32_t x = 0; x < kSize; ++x) {
                 const float fx = static_cast<float>(x) * scale;
                 const auto cellX = static_cast<uint32_t>(fx);
-                const float tx = smooth(fx - static_cast<float>(cellX));
+                const float tx = sf::smoothstep(0.0f, 1.0f, fx - static_cast<float>(cellX));
                 const auto value = [&](uint32_t dx, uint32_t dy) {
-                    const uint32_t h = hash((cellX + dx) % count, (cellY + dy) % count,
-                                            seed * 31 + static_cast<uint32_t>(octave));
-                    return static_cast<float>(h >> 8) / 16777216.0f;
+                    return sf::random((cellX + dx) % count, (cellY + dy) % count,
+                                      seed * 31 + static_cast<uint32_t>(octave));
                 };
-                field[size_t{y} * kSize + x] += weight * mix(mix(value(0, 0), value(1, 0), tx),
-                                                             mix(value(0, 1), value(1, 1), tx), ty);
+                field[size_t{y} * kSize + x] +=
+                    weight * sf::mix(sf::mix(value(0, 0), value(1, 0), tx),
+                                     sf::mix(value(0, 1), value(1, 1), tx), ty);
             }
         }
         weight *= 0.5f;
@@ -391,7 +352,7 @@ RingTexture makeRockTexture(uint32_t index, const std::vector<std::vector<float>
             const size_t moved = size_t{(y + offsetY) % kSize} * kSize + (x + offsetX) % kSize;
             const float wave = std::abs(std::sin(broad[at] * veins * 3.0f));
             const float height = 0.55f * fine[moved] + 0.45f * wave * broad[at] + 0.1f;
-            const float accent = smoothstep(0.56f, 0.7f, spots[moved]);
+            const float accent = sf::smoothstep(0.56f, 0.7f, spots[moved]);
             const float light = std::clamp(height * 1.6f - 0.25f, 0.0f, 1.0f);
             sf::Vec3 color = palette.dark + (palette.light - palette.dark) * light;
             color += (palette.accent - color) * (accent * 0.6f);
@@ -423,7 +384,7 @@ RingTexture makePlanetTexture(const std::vector<std::vector<float>>& fields) {
             const auto band = static_cast<uint32_t>(static_cast<int>(below) + 16);
             const sf::Vec3 from = bands[band % 8];
             const sf::Vec3 to = bands[(band + 1) % 8];
-            sf::Vec3 color = from + (to - from) * smoothstep(0.25f, 0.75f, height - below);
+            sf::Vec3 color = from + (to - from) * sf::smoothstep(0.25f, 0.75f, height - below);
             color *= 0.86f + 0.28f * fields[2][swirl];
             for (const float value : color.Elements) texture.pixels.push_back(toByte(value));
             texture.pixels.push_back(128);

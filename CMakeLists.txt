@@ -286,6 +286,8 @@ add_library(sameframe_demos STATIC
   app/mpm.h
   app/mpm_scene.cpp
   app/mpm_scene.h
+  app/noise.cpp
+  app/noise.h
   app/ocean.cpp
   app/ocean.h
   app/ocean_waves.cpp
