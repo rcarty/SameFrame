@@ -63,10 +63,6 @@ struct MeshletVertex {
     float normal[4] = {};
 };
 
-uint32_t groupsFor(uint32_t threads, uint32_t groupSize) {
-    return (threads + groupSize - 1) / groupSize;
-}
-
 void fillCamera(const sf::Camera& camera, uint32_t width, uint32_t height, FrameConstants* out) {
     const float aspect = static_cast<float>(width) / static_cast<float>(height);
     const sf::CameraMatrices matrices = sf::cameraMatrices(camera, aspect);
@@ -89,16 +85,6 @@ void fillCamera(const sf::Camera& camera, uint32_t width, uint32_t height, Frame
     out->projection[1] = y;
     out->projection[2] = camera.nearPlane;
     out->projection[3] = y * static_cast<float>(height) * 0.5f;
-}
-
-uint32_t switchAt(const std::vector<uint8_t>& params, uint32_t offset) {
-    uint32_t value = 0;
-    std::memcpy(&value, &params[offset], sizeof(value));
-    return value;
-}
-
-bool hasEntries(const sf::ShaderProgram& program, size_t count) {
-    return program.groups.size() == 1 && program.groups[0].entries.size() == count;
 }
 
 }
@@ -288,7 +274,8 @@ sf::Result GpuDriven::setShaders(sf::Device& device, sf::Span<const sf::ShaderPr
 
 sf::Result GpuDriven::createCulling(sf::Device& device, const sf::ShaderProgram& program,
                                     Pipelines* out) {
-    if (!hasEntries(program, 10) || program.groups[0].entries[2].structStride != sizeof(RingObject))
+    if (program.groups.size() != 1 || !hasEntries(program, 0, 10) ||
+        program.groups[0].entries[2].structStride != sizeof(RingObject))
         return sf::Result::InvalidArgument;
     if (!findParam(program, "freeze", sf::ParamType::Uint, &out->freezeOffset) ||
         !findParam(program, "occlusion", sf::ParamType::Uint, &out->occlusionOffset)) {
@@ -310,14 +297,8 @@ sf::Result GpuDriven::createCulling(sf::Device& device, const sf::ShaderProgram&
 
 sf::Result GpuDriven::createPyramid(sf::Device& device, const sf::ShaderProgram& program,
                                     Pipelines* out) {
-    if (!hasEntries(program, 2)) return sf::Result::InvalidArgument;
-    // WebGPU can't filter depth
-    sf::ShaderProgram layout;
-    layout.groups = program.groups;
-    layout.groups[0].entries[0].sampleType = sf::SampleType::UnfilterableFloat;
-    layout.pushConstantBytes = program.pushConstantBytes;
-    layout.pushConstantNativeSlot = program.pushConstantNativeSlot;
-    sf::Result result = out->pyramidLayout.init(device, layout);
+    if (!hasEntries(program, 0, 2)) return sf::Result::InvalidArgument;
+    sf::Result result = out->pyramidLayout.init(device, withPlainDepth(program, 0, 0));
     if (result == sf::Result::Ok) {
         result = createKernel(device, program, out->pyramidLayout, "firstMain", &out->firstLevel);
     }
@@ -408,7 +389,8 @@ sf::Result GpuDriven::createDrawing(sf::Device& device, const sf::ShaderProgram&
 
 sf::Result GpuDriven::createTasks(sf::Device& device, const sf::ShaderProgram& program,
                                   Pipelines* out) const {
-    if (!hasEntries(program, 7) || program.groups[0].entries[4].structStride != sizeof(TaskRange) ||
+    if (!hasEntries(program, 0, 7) ||
+        program.groups[0].entries[4].structStride != sizeof(TaskRange) ||
         !findParam(program, "meshShaders", sf::ParamType::Uint, &out->meshShadersOffset) ||
         !findParam(program, "showMeshlets", sf::ParamType::Uint, &out->showMeshletsOffset)) {
         return sf::Result::InvalidArgument;
@@ -457,7 +439,6 @@ sf::Result GpuDriven::createMeshDrawing(sf::Device& device, const sf::ShaderProg
 sf::Result GpuDriven::createSizedGroups(sf::Device& device, const Pipelines& pipelines,
                                         SizedGroups* out) const {
     sf::BindGroupEntry entries[10];
-    for (uint32_t i = 0; i < 10; ++i) entries[i].slot = i;
     entries[0].buffer = device.transientBuffer();
     entries[0].size = pipelines.cullParamsBytes;
     entries[1].buffer = device.transientBuffer();
@@ -470,25 +451,18 @@ sf::Result GpuDriven::createSizedGroups(sf::Device& device, const Pipelines& pip
     entries[7].buffer = instances_;
     entries[8].buffer = draws_;
     entries[9].buffer = drawCounts_;
-    sf::BindGroupDesc desc;
-    desc.name = "ring culling";
-    desc.layout = pipelines.cullLayout.group(0);
-    desc.entries = entries;
-    sf::Result result = device.createBindGroup(desc, &out->cull);
+    sf::Result result =
+        createGroup(device, "ring culling", pipelines.cullLayout.group(0), entries, &out->cull);
     if (result != sf::Result::Ok) return result;
 
     sf::BindGroupEntry depthEntries[2];
     depthEntries[0].texture = depth_.view;
-    depthEntries[1].slot = 1;
     depthEntries[1].buffer = pyramid_;
-    desc.name = "ring pyramid";
-    desc.layout = pipelines.pyramidLayout.group(0);
-    desc.entries = depthEntries;
-    result = device.createBindGroup(desc, &out->pyramid);
+    result = createGroup(device, "ring pyramid", pipelines.pyramidLayout.group(0), depthEntries,
+                         &out->pyramid);
     if (result != sf::Result::Ok || !hasMeshes_) return result;
 
     sf::BindGroupEntry meshEntries[8];
-    for (uint32_t i = 0; i < 8; ++i) meshEntries[i].slot = i;
     meshEntries[0].buffer = device.transientBuffer();
     meshEntries[0].size = sizeof(FrameConstants);
     meshEntries[1].buffer = meshlets_;
@@ -498,10 +472,8 @@ sf::Result GpuDriven::createSizedGroups(sf::Device& device, const Pipelines& pip
     meshEntries[5].buffer = instances_;
     meshEntries[6].buffer = pyramid_;
     meshEntries[7].buffer = drawnTriangles_;
-    desc.name = "ring meshlets";
-    desc.layout = pipelines.meshLayout.group(0);
-    desc.entries = meshEntries;
-    return device.createBindGroup(desc, &out->meshlets);
+    return createGroup(device, "ring meshlets", pipelines.meshLayout.group(0), meshEntries,
+                       &out->meshlets);
 }
 
 void GpuDriven::destroy(sf::Device& device, const SizedGroups& groups) {
@@ -809,18 +781,18 @@ void GpuDriven::record(sf::CommandList& cmd, const DemoFrame& frame, const DemoT
     offsets.culledFrame = offsets.cull[1];
 
     // frozen frames draw the last lists again, so you can fly around and see what was culled
-    const bool culling = switchAt(cullParams, pipelines_.freezeOffset) == 0 || !culled_;
+    const bool culling = uintParam(cullParams, pipelines_.freezeOffset) == 0 || !culled_;
     MeshPush push;
     bool usesMeshes = false;
     if (hasMeshes_) {
         const std::vector<uint8_t>& taskParams = target.params[3];
-        usesMeshes = switchAt(taskParams, pipelines_.meshShadersOffset) != 0;
-        push.showMeshlets = switchAt(taskParams, pipelines_.showMeshletsOffset);
+        usesMeshes = uintParam(taskParams, pipelines_.meshShadersOffset) != 0;
+        push.showMeshlets = uintParam(taskParams, pipelines_.showMeshletsOffset);
         if (!copyForFrame(cmd, taskParams.data(), taskParams.size(), &offsets.tasks)) return;
         if (culling) {
             const auto* bytes = reinterpret_cast<const uint8_t*>(&constants);
             culledFrame_.assign(bytes, bytes + sizeof(constants));
-            culledOcclusion_ = switchAt(cullParams, pipelines_.occlusionOffset);
+            culledOcclusion_ = uintParam(cullParams, pipelines_.occlusionOffset);
         } else if (!copyForFrame(cmd, culledFrame_.data(), culledFrame_.size(),
                                  &offsets.culledFrame)) {
             return;

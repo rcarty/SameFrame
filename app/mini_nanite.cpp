@@ -69,40 +69,6 @@ constexpr uint64_t kCountBytes = uint64_t{kCounts} * sizeof(uint32_t);
 constexpr sf::Format kIdFormat = sf::Format::R32Uint;
 constexpr size_t kGeometryEntries = 7;
 
-uint32_t groupsFor(uint32_t threads, uint32_t groupSize) {
-    return (threads + groupSize - 1) / groupSize;
-}
-
-uint32_t switchAt(const std::vector<uint8_t>& params, uint32_t offset) {
-    uint32_t value = 0;
-    std::memcpy(&value, &params[offset], sizeof(value));
-    return value;
-}
-
-bool hasEntries(const sf::ShaderProgram& program, size_t group, size_t count) {
-    return program.groups.size() > group && program.groups[group].entries.size() == count;
-}
-
-// WebGPU can't filter depth
-sf::ShaderProgram withPlainDepth(const sf::ShaderProgram& program, size_t group, size_t entry) {
-    sf::ShaderProgram layout;
-    layout.groups = program.groups;
-    layout.groups[group].entries[entry].sampleType = sf::SampleType::UnfilterableFloat;
-    layout.pushConstantBytes = program.pushConstantBytes;
-    layout.pushConstantNativeSlot = program.pushConstantNativeSlot;
-    return layout;
-}
-
-sf::Result createBindGroup(sf::Device& device, const char* name, sf::BindGroupLayoutHandle layout,
-                           sf::Span<sf::BindGroupEntry> entries, sf::BindGroupHandle* out) {
-    for (uint32_t i = 0; i < entries.count; ++i) entries[i].slot = i;
-    sf::BindGroupDesc desc;
-    desc.name = name;
-    desc.layout = layout;
-    desc.entries = {entries.data, entries.count};
-    return device.createBindGroup(desc, out);
-}
-
 }
 
 sf::Span<const char* const> MiniNanite::shaders() const {
@@ -292,7 +258,7 @@ sf::Result MiniNanite::createGeometry(sf::Device& device, const sf::ShaderProgra
     entries[4].buffer = triangles_;
     entries[5].buffer = visible_;
     entries[6].buffer = counts_;
-    return createBindGroup(device, "nanite geometry", layout.group(index), entries, out);
+    return createGroup(device, "nanite geometry", layout.group(index), entries, out);
 }
 
 sf::Result MiniNanite::createDrawing(sf::Device& device, const sf::ShaderProgram& program,
@@ -380,8 +346,8 @@ sf::Result MiniNanite::createMeshDrawing(sf::Device& device, const sf::ShaderPro
     sf::BindGroupEntry entries[1];
     entries[0].buffer = device.transientBuffer();
     entries[0].size = program.paramsBytes;
-    result = createBindGroup(device, "nanite mesh settings", out->meshLayout.group(0), entries,
-                             &out->meshSettings);
+    result = createGroup(device, "nanite mesh settings", out->meshLayout.group(0), entries,
+                         &out->meshSettings);
     if (result != sf::Result::Ok) return result;
     sf::ColorTargetState targets[1];
     targets[0].format = kIdFormat;
@@ -407,22 +373,22 @@ sf::Result MiniNanite::createSizedGroups(sf::Device& device, const Pipelines& pi
     const sf::BufferHandle buffers[] = {instances_, sculptures_, clusters_, pyramid_,
                                         batches_,   later_,      visible_,  counts_};
     for (size_t i = 0; i < std::size(buffers); ++i) culling[i + 2].buffer = buffers[i];
-    sf::Result result = createBindGroup(device, "nanite culling", pipelines.cullLayout.group(0),
-                                        culling, &out->cull);
+    sf::Result result =
+        createGroup(device, "nanite culling", pipelines.cullLayout.group(0), culling, &out->cull);
     if (result != sf::Result::Ok) return result;
 
     sf::BindGroupEntry pyramid[3];
     pyramid[0].texture = depth_.view;
     pyramid[1].buffer = pixels_;
     pyramid[2].buffer = pyramid_;
-    result = createBindGroup(device, "nanite pyramid", pipelines.pyramidLayout.group(0), pyramid,
-                             &out->pyramid);
+    result = createGroup(device, "nanite pyramid", pipelines.pyramidLayout.group(0), pyramid,
+                         &out->pyramid);
     if (result != sf::Result::Ok) return result;
 
     sf::BindGroupEntry raster[1];
     raster[0].buffer = pixels_;
-    result = createBindGroup(device, "nanite raster", pipelines.rasterLayout.group(0), raster,
-                             &out->raster);
+    result =
+        createGroup(device, "nanite raster", pipelines.rasterLayout.group(0), raster, &out->raster);
     if (result != sf::Result::Ok) return result;
 
     sf::BindGroupEntry shading[4];
@@ -431,8 +397,8 @@ sf::Result MiniNanite::createSizedGroups(sf::Device& device, const Pipelines& pi
     shading[1].texture = depth_.view;
     shading[2].texture = ids_.view;
     shading[3].buffer = pixels_;
-    return createBindGroup(device, "nanite shading", pipelines.shadeLayout.group(0), shading,
-                           &out->shade);
+    return createGroup(device, "nanite shading", pipelines.shadeLayout.group(0), shading,
+                       &out->shade);
 }
 
 void MiniNanite::destroy(sf::Device& device, const SizedGroups& groups) {
@@ -768,7 +734,7 @@ bool MiniNanite::copyConstants(sf::CommandList& cmd, const DemoFrame& frame,
     if (culling) before_ = view;
 
     std::vector<uint8_t> cullParams = target.params[kCull];
-    if (switchAt(cullParams, pipelines_.freezeOffset) != 0) {
+    if (uintParam(cullParams, pipelines_.freezeOffset) != 0) {
         // you can fly up to frozen triangles, and big ones are slow in compute
         std::memset(&cullParams[pipelines_.computeRasterOffset], 0, sizeof(uint32_t));
     }
@@ -783,13 +749,13 @@ bool MiniNanite::copyConstants(sf::CommandList& cmd, const DemoFrame& frame,
 void MiniNanite::record(sf::CommandList& cmd, const DemoFrame& frame, const DemoTarget& target) {
     // the copy in the frame before has been submitted by now
     readStats();
-    const bool freeze = switchAt(target.params[kCull], pipelines_.freezeOffset) != 0;
+    const bool freeze = uintParam(target.params[kCull], pipelines_.freezeOffset) != 0;
     // frozen frames draw the last lists again, so you can fly around and see what was picked
     const bool culling = !freeze || !frozen_;
     FrameOffsets offsets;
     if (!copyConstants(cmd, frame, target, culling, &offsets)) return;
     const bool usesMeshes =
-        hasMeshes_ && switchAt(target.params[kMesh], pipelines_.meshShadersOffset) != 0;
+        hasMeshes_ && uintParam(target.params[kMesh], pipelines_.meshShadersOffset) != 0;
 
     sf::TextureBarrier textures[3];
     textures[0].texture = depth_.texture;

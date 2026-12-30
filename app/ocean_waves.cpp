@@ -34,8 +34,6 @@ void nextNormals(std::mt19937& random, float* out) {
     out[1] = static_cast<float>(size * std::sin(angle));
 }
 
-uint32_t groupsFor(uint32_t size) { return (size + kGroupSize - 1) / kGroupSize; }
-
 }
 
 std::vector<OceanWave> makeOceanWaves() {
@@ -214,7 +212,8 @@ void OceanWaves::dispatch(sf::CommandList& cmd, Kernel kernel, const Step& step)
     if (kernel == Transform) {
         cmd.dispatch(kOceanSize, step.push.batches, 1);
     } else {
-        cmd.dispatch(groupsFor(kOceanSize), groupsFor(kOceanSize), step.layers);
+        cmd.dispatch(groupsFor(kOceanSize, kGroupSize), groupsFor(kOceanSize, kGroupSize),
+                     step.layers);
     }
 }
 
@@ -252,7 +251,8 @@ void OceanWaves::writeMaps(sf::CommandList& cmd, uint32_t sinceFoam, uint32_t pa
     cmd.setPipeline(pipelines_.kernels[WriteMaps]);
     cmd.setBindGroup(0, pipelines_.maps, {&paramsOffset, 1});
     cmd.setPushConstants(&sinceFoam, sizeof(sinceFoam));
-    cmd.dispatch(groupsFor(kOceanSize), groupsFor(kOceanSize), kOceanCascades);
+    cmd.dispatch(groupsFor(kOceanSize, kGroupSize), groupsFor(kOceanSize, kGroupSize),
+                 kOceanCascades);
     sf::TextureBarrier barriers[kMaps];
     for (uint32_t i = 0; i < kMaps; ++i) {
         barriers[i].texture = maps_[i];
@@ -267,7 +267,7 @@ void OceanWaves::writeMaps(sf::CommandList& cmd, uint32_t sinceFoam, uint32_t pa
         cmd.setPipeline(pipelines_.kernels[ShrinkMaps]);
         cmd.setBindGroup(0, pipelines_.mips[mip - 1]);
         cmd.setPushConstants(&size, sizeof(size));
-        cmd.dispatch(groupsFor(size), groupsFor(size), kOceanCascades);
+        cmd.dispatch(groupsFor(size, kGroupSize), groupsFor(size, kGroupSize), kOceanCascades);
     }
 }
 

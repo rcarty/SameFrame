@@ -1,6 +1,7 @@
 #include "program_layout.h"
 
 #include <algorithm>
+#include <cstring>
 #include <iterator>
 
 namespace sf = sameframe;
@@ -91,6 +92,29 @@ bool findParam(const sf::ShaderProgram& program, const char* name, sf::ParamType
     return false;
 }
 
+uint32_t uintParam(const std::vector<uint8_t>& params, uint32_t offset) {
+    uint32_t value = 0;
+    std::memcpy(&value, &params[offset], sizeof(value));
+    return value;
+}
+
+bool hasEntries(const sf::ShaderProgram& program, size_t group, size_t count) {
+    return program.groups.size() > group && program.groups[group].entries.size() == count;
+}
+
+sf::ShaderProgram withPlainDepth(const sf::ShaderProgram& program, size_t group, size_t entry) {
+    sf::ShaderProgram layout;
+    layout.groups = program.groups;
+    layout.groups[group].entries[entry].sampleType = sf::SampleType::UnfilterableFloat;
+    layout.pushConstantBytes = program.pushConstantBytes;
+    layout.pushConstantNativeSlot = program.pushConstantNativeSlot;
+    return layout;
+}
+
+uint32_t groupsFor(uint32_t threads, uint32_t groupSize) {
+    return (threads + groupSize - 1) / groupSize;
+}
+
 sf::Result createKernel(sf::Device& device, const sf::ShaderProgram& program,
                         const ProgramLayout& layout, const char* name, sf::PipelineHandle* out) {
     const sf::ShaderEntryPoint* entry = program.find(name);
@@ -113,6 +137,16 @@ sf::Result createGroup(sf::Device& device, const sf::ShaderProgram& program,
     sf::BindGroupDesc desc;
     desc.name = program.groups[0].name.c_str();
     desc.layout = layout.group(0);
+    desc.entries = {entries.data, entries.count};
+    return device.createBindGroup(desc, out);
+}
+
+sf::Result createGroup(sf::Device& device, const char* name, sf::BindGroupLayoutHandle layout,
+                       sf::Span<sf::BindGroupEntry> entries, sf::BindGroupHandle* out) {
+    for (uint32_t i = 0; i < entries.count; ++i) entries[i].slot = i;
+    sf::BindGroupDesc desc;
+    desc.name = name;
+    desc.layout = layout;
     desc.entries = {entries.data, entries.count};
     return device.createBindGroup(desc, out);
 }
