@@ -1,3 +1,4 @@
+import gpu_culling;
 import gpu_driven_common;
 import gpu_driven_meshlets;
 import gpu_driven_shading;
@@ -72,13 +73,15 @@ bool isVisible(Meshlet meshlet, uint instance)
     float scale = object.centerRadius.w;
     float3 center = objectCenter(object, data.culledFrame) + spin(meshlet.sphere.xyz, axis, angle) * scale;
     float radius = meshlet.sphere.w * scale;
-    float3 view = toView(center, data.culledFrame);
-    if (!inView(view, radius, data.culledFrame)) return false;
+    View view = data.culledFrame.view;
+    float3 viewCenter = toView(center, view);
+    if (!inView(viewCenter, radius, view)) return false;
     // every triangle faces away, https://github.com/zeux/meshoptimizer#mesh-shading
-    float3 fromEye = center - data.culledFrame.eye.xyz;
+    float3 fromEye = center - view.eye.xyz;
     if (dot(fromEye, spin(meshlet.cone.xyz, axis, angle)) >= meshlet.cone.w * length(fromEye) + radius) return false;
     // the first pass draws what the depth pyramid is made from
-    return push.pass == 0 || push.occlusion == 0 || !isHidden(view, radius, data.culledFrame, data.pyramid);
+    if (push.pass == 0 || push.occlusion == 0) return true;
+    return !isHidden(viewCenter, radius, view, data.culledFrame.screen, data.culledFrame.levels, data.pyramid);
 }
 
 [shader("amplification")]

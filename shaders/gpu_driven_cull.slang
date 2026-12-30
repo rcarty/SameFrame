@@ -1,3 +1,4 @@
+import gpu_culling;
 import gpu_driven_common;
 import ui;
 
@@ -63,13 +64,17 @@ void cullMain(uint3 id : SV_DispatchThreadID)
     if (push.pass == 0 && !wasSeen) return;
 
     Object object = culling.objects[index];
-    float3 view = toView(objectCenter(object, culling.frame), culling.frame);
+    View view = culling.frame.view;
+    float3 center = toView(objectCenter(object, culling.frame), view);
     float radius = object.centerRadius.w;
-    float pixels = radius * culling.frame.projection.w / max(-view.z, culling.frame.projection.z);
-    bool visible = inView(view, radius, culling.frame) && pixels >= params.smallestPixels;
+    float pixels = radius * view.projection.w / max(-center.z, view.projection.z);
+    bool visible = inView(center, radius, view) && pixels >= params.smallestPixels;
     if (push.pass == 1)
     {
-        if (visible && params.occlusion != 0) visible = !isHidden(view, radius, culling.frame, culling.pyramid);
+        if (visible && params.occlusion != 0)
+        {
+            visible = !isHidden(center, radius, view, culling.frame.screen, culling.frame.levels, culling.pyramid);
+        }
         culling.seen[index] = visible ? 1 : 0;
         if (wasSeen) return;
     }

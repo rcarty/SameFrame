@@ -1,8 +1,9 @@
+import gpu_culling;
+
 // these match mini_nanite.cpp, mini_nanite_scene.h and cluster_lods.h
 static const uint kClusterTriangles = 96;
 static const uint kClusterVertices = 64;
 static const uint kMaxLevels = 16;
-static const uint kPixelLevels = 16;
 static const uint kMaxBatches = 262144;  // for each pass
 static const uint kMaxVisible = 262144;  // each for the hardware and compute rasterisers
 static const uint kRowGroups = 65535;    // the most that every GPU can start along x
@@ -62,15 +63,6 @@ struct Visible
     uint cluster;
 };
 
-struct View
-{
-    float4x4 clipFromWorld;
-    float4 rows[3];
-    float4 eye;         // w is the time in seconds
-    float4 sides;       // the edges of the view, as cos and sin for x then y
-    float4 projection;  // x scale, y scale, near plane, pixels for one unit at a distance of one
-};
-
 struct Frame
 {
     View now;
@@ -78,9 +70,9 @@ struct Frame
     float4 right;
     float4 up;
     float4 forward;
-    uint4 screen;                // width, height, depth pyramid levels, whether to encode sRGB
-    uint4 levels[kPixelLevels];  // where each pyramid level starts, its width and height
-    uint4 options;               // instances, whether before can be used
+    uint4 screen;                  // width, height, depth pyramid levels, whether to encode sRGB
+    uint4 levels[kPyramidLevels];  // where each pyramid level starts, its width and height
+    uint4 options;                 // instances, whether before can be used
 };
 
 // turns by an angle around an axis

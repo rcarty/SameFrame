@@ -260,6 +260,8 @@ add_library(sameframe_demos STATIC
   app/gltf_demo.h
   app/gltf_scene.cpp
   app/gltf_scene.h
+  app/gpu_culling.cpp
+  app/gpu_culling.h
   app/gpu_driven.cpp
   app/gpu_driven.h
   app/gpu_driven_scene.cpp

@@ -71,14 +71,14 @@ float4 skyFragment(SkyOutput input) : SV_Target
     color += float3(1, 0.9, 0.75) * (smoothstep(0.99985, 0.99993, facing) * 40 + pow(facing, 900) * 1.5 + pow(facing, 40) * 0.12) *
              drawing.params.sunStrength * 0.25;
     // the edge of the atmosphere
-    float along = -dot(frame.eye.xyz, ray);
-    float3 closest = frame.eye.xyz + ray * along;
+    float along = -dot(frame.view.eye.xyz, ray);
+    float3 closest = frame.view.eye.xyz + ray * along;
     float above = length(closest) - kPlanetRadius;
     if (along > 0 && above < 8)
     {
         float day = saturate(dot(closest / length(closest), sun) + 0.3);
         color += float3(0.35, 0.5, 1) * exp(-max(above, 0) * 1.1) * day * drawing.params.sunStrength * 0.35;
     }
-    float4 dust = ringDust(frame.eye.xyz, ray, 1e6, sun);
+    float4 dust = ringDust(frame.view.eye.xyz, ray, 1e6, sun);
     return finish(color * (1 - dust.a) + dust.rgb);
 }

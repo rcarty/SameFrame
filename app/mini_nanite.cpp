@@ -1,7 +1,6 @@
 #include "mini_nanite.h"
 
 #include <algorithm>
-#include <cmath>
 #include <cstdio>
 #include <cstring>
 #include <iterator>
@@ -615,32 +614,14 @@ void MiniNanite::copyStats(sf::CommandList& cmd) {
 bool MiniNanite::copyConstants(sf::CommandList& cmd, const DemoFrame& frame,
                                const DemoTarget& target, bool culling, FrameOffsets* out) {
     const sf::Camera& camera = frame.camera;
-    const float aspect = static_cast<float>(target.width) / static_cast<float>(target.height);
-    const sf::CameraMatrices matrices = sf::cameraMatrices(camera, aspect);
-    const float x = matrices.proj.Elements[0][0];
-    const float y = matrices.proj.Elements[1][1];
-    FrameConstants constants;
-    View& view = constants.now;
-    view.clipFromWorld = matrices.viewProj;
-    for (int row = 0; row < 3; ++row) {
-        for (int column = 0; column < 4; ++column) {
-            view.rows[row].Elements[column] = matrices.view.Elements[column][row];
-        }
-    }
     // the sculptures turn, so this has to stay small enough to be exact
-    view.eye =
-        sf::vec4(camera.position, static_cast<float>(static_cast<double>(frame.number) / 60.0));
-    view.sides[0] = x / std::sqrt(1.0f + x * x);
-    view.sides[1] = 1.0f / std::sqrt(1.0f + x * x);
-    view.sides[2] = y / std::sqrt(1.0f + y * y);
-    view.sides[3] = 1.0f / std::sqrt(1.0f + y * y);
-    view.projection[0] = x;
-    view.projection[1] = y;
-    view.projection[2] = camera.nearPlane;
-    view.projection[3] = y * static_cast<float>(target.height) * 0.5f;
+    const auto seconds = static_cast<float>(static_cast<double>(frame.number) / 60.0);
+    const CullingView view = cullingView(camera, target.width, target.height, seconds);
+    FrameConstants constants;
+    constants.now = view;
     constants.before = before_;
-    constants.right = sf::vec4(camera.right() * (1.0f / x), 0.0f);
-    constants.up = sf::vec4(camera.up() * (1.0f / y), 0.0f);
+    constants.right = sf::vec4(camera.right() * (1.0f / view.projection[0]), 0.0f);
+    constants.up = sf::vec4(camera.up() * (1.0f / view.projection[1]), 0.0f);
     constants.forward = sf::vec4(camera.forward(), 0.0f);
     constants.screen[0] = target.width;
     constants.screen[1] = target.height;

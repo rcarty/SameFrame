@@ -1,3 +1,4 @@
+import gpu_culling;
 import mini_nanite_common;
 import ui;
 
@@ -40,55 +41,9 @@ struct Push
 };
 [[vk::push_constant]] ConstantBuffer<Push> push;
 
-float3 toView(float3 world, View view)
-{
-    float4 p = float4(world, 1);
-    return float3(dot(view.rows[0], p), dot(view.rows[1], p), dot(view.rows[2], p));
-}
-
-bool inView(float3 center, float radius, View view)
-{
-    float3 p = toView(center, view);
-    float depth = -p.z;
-    return depth + radius > view.projection.z &&
-           abs(p.x) * view.sides.x - depth * view.sides.y < radius &&
-           abs(p.y) * view.sides.z - depth * view.sides.w < radius;
-}
-
-// the edges of a sphere on one axis of the screen, https://jcgt.org/published/0002/02/05/
-float2 sphereBounds(float side, float depth, float radius)
-{
-    float t = sqrt(side * side + depth * depth - radius * radius);
-    return float2((t * side - radius * depth) / (t * depth + radius * side),
-                  (t * side + radius * depth) / (t * depth - radius * side));
-}
-
-// whether everything it could cover is in front of it
 bool isHidden(float3 center, float radius, View view)
 {
-    float3 p = toView(center, view);
-    float depth = -p.z;
-    float near = view.projection.z;
-    // too close to have edges
-    if (depth - radius <= near) return false;
-    uint4 screen = culling.frame.screen;
-    float2 size = float2(screen.xy);
-    float2 x = sphereBounds(p.x, depth, radius) * view.projection.x;
-    float2 y = sphereBounds(p.y, depth, radius) * view.projection.y;
-    float2 low = clamp(float2(x.x, -y.y) * 0.5 + 0.5, 0, 1) * size;
-    float2 high = clamp(float2(x.y, -y.x) * 0.5 + 0.5, 0, 1) * size;
-
-    // the level where four texels cover it, and level 0 is half size
-    float widest = max(max(high.x - low.x, high.y - low.y), 1);
-    uint level = min(uint(max(ceil(log2(widest)) - 1, 0)), screen.z - 1);
-    uint4 info = culling.frame.levels[level];
-    uint2 last = info.yz - 1;
-    uint2 a = min(uint2(low) >> (level + 1), last);
-    uint2 b = min(uint2(high) >> (level + 1), last);
-    float farthest = min(min(culling.pyramid[info.x + a.y * info.y + a.x], culling.pyramid[info.x + a.y * info.y + b.x]),
-                         min(culling.pyramid[info.x + b.y * info.y + a.x], culling.pyramid[info.x + b.y * info.y + b.x]));
-    // depth is reversed, so farther away is smaller
-    return near / (depth - radius) < farthest;
+    return isHidden(center, radius, view, culling.frame.screen, culling.frame.levels, culling.pyramid);
 }
 
 [shader("compute")]
@@ -156,7 +111,8 @@ void instancesMain(uint3 id : SV_DispatchThreadID)
         index = culling.later[index];
     }
     Instance instance = culling.instances[index];
-    float3 center = instance.centerRadius.xyz;
+    float3 world = instance.centerRadius.xyz;
+    float3 center = toView(world, culling.frame.now);
     float radius = instance.centerRadius.w;
     if (!inView(center, radius, culling.frame.now)) return;
     if (culling.params.occlusion != 0)
@@ -165,7 +121,7 @@ void instancesMain(uint3 id : SV_DispatchThreadID)
         {
             if (isHidden(center, radius, culling.frame.now)) return;
         }
-        else if (culling.frame.options.y != 0 && isHidden(center, radius, culling.frame.before))
+        else if (culling.frame.options.y != 0 && isHidden(toView(world, culling.frame.before), radius, culling.frame.before))
         {
             culling.later[culling.counts[kLaterCount].add(1)] = index;
             return;
@@ -206,7 +162,8 @@ void cullCluster(uint index, uint instanceIndex, uint thread)
     View view = culling.frame.now;
     float3 center = placeSphere(cluster.sphere.xyz, instance, view.eye.w);
     float radius = cluster.sphere.w * instance.centerRadius.w;
-    if (!inView(center, radius, view)) return;
+    float3 viewCenter = toView(center, view);
+    if (!inView(viewCenter, radius, view)) return;
     // every triangle faces away, https://github.com/zeux/meshoptimizer#mesh-shading
     float3 fromEye = center - view.eye.xyz;
     float3 axis = spinOf(instance, view.eye.w).apply(cluster.cone.xyz);
@@ -215,12 +172,13 @@ void cullCluster(uint index, uint instanceIndex, uint thread)
     {
         if (push.pass == 1)
         {
-            if (isHidden(center, radius, view)) return;
+            if (isHidden(viewCenter, radius, view)) return;
         }
         else if (culling.frame.options.y != 0)
         {
             View before = culling.frame.before;
-            if (isHidden(placeSphere(cluster.sphere.xyz, instance, before.eye.w), radius, before))
+            float3 centerBefore = toView(placeSphere(cluster.sphere.xyz, instance, before.eye.w), before);
+            if (isHidden(centerBefore, radius, before))
             {
                 if (thread < 32) hiddenLow.or(1u << thread);
                 else hiddenHigh.or(1u << (thread - 32));

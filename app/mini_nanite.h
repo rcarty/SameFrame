@@ -7,6 +7,7 @@
 
 #include "demo.h"
 #include "depth_pyramid.h"
+#include "gpu_culling.h"
 #include "gpu_texture.h"
 #include "mini_nanite_scene.h"
 #include "program_layout.h"
@@ -44,17 +45,10 @@ public:
     Stats stats() const { return stats_; }
 
 private:
-    // these match mini_nanite_common.slang
-    struct View {
-        sameframe::Mat4 clipFromWorld;
-        sameframe::Vec4 rows[3];
-        sameframe::Vec4 eye;
-        float sides[4] = {};
-        float projection[4] = {};
-    };
+    // matches Frame in mini_nanite_common.slang
     struct FrameConstants {
-        View now;
-        View before;
+        CullingView now;
+        CullingView before;
         sameframe::Vec4 right;
         sameframe::Vec4 up;
         sameframe::Vec4 forward;
@@ -155,7 +149,7 @@ private:
     bool hasAtomic64_ = false;
     bool frozen_ = false;
     bool hasPyramid_ = false;
-    View before_;
+    CullingView before_;
 
     sameframe::BufferHandle instances_;
     sameframe::BufferHandle sculptures_;

@@ -73,7 +73,7 @@ VertexOutput transform(float3 position, float3 normal, uint instance, uint meshl
     float angle = spinAngle(object, drawing.frame);
     VertexOutput output;
     output.world = objectCenter(object, drawing.frame) + spin(position, axis, angle) * object.centerRadius.w;
-    output.position = mul(drawing.frame.clipFromWorld, float4(output.world, 1));
+    output.position = mul(drawing.frame.view.clipFromWorld, float4(output.world, 1));
     output.normal = spin(normal, axis, angle);
     output.local = position;
     output.localNormal = normal;
@@ -191,7 +191,7 @@ float4 shade(VertexOutput input, float4 paint)
     float3 dpy = ddy_fine(input.world);
     float height = surface.a * drawing.params.bumps * 0.12 * input.radius;
     float2 slope = float2(ddx_fine(height), ddy_fine(height));
-    float3 toEye = drawing.frame.eye.xyz - input.world;
+    float3 toEye = drawing.frame.view.eye.xyz - input.world;
     float3 sun = sunDirection();
     float3 planet = sampleColor(input.material, normalize(input.world).xy * 0.5 + 0.5).rgb;
     float3 tint = drawing.materials[input.material].tint.rgb;
@@ -212,6 +212,6 @@ float4 shade(VertexOutput input, float4 paint)
         color = shadeRock(stone * input.shade, input.world, normal, sun);
     }
     float distance = length(toEye);
-    float4 dust = ringDust(drawing.frame.eye.xyz, -toEye / distance, distance, sun);
+    float4 dust = ringDust(drawing.frame.view.eye.xyz, -toEye / distance, distance, sun);
     return finish(color * (1 - dust.a) + dust.rgb);
 }

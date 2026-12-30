@@ -7,6 +7,7 @@
 #include <iterator>
 #include <utility>
 
+#include "gpu_culling.h"
 #include "gpu_upload.h"
 
 namespace sf = sameframe;
@@ -24,14 +25,10 @@ constexpr uint32_t kDrawBytes = kBuckets * sizeof(sf::DrawIndexedArgs);
 
 // matches Frame in gpu_driven_common.slang
 struct FrameConstants {
-    sf::Mat4 clipFromWorld;
-    sf::Vec4 viewRows[3];
-    sf::Vec4 eye;
+    CullingView view;
     sf::Vec4 right;
     sf::Vec4 up;
     sf::Vec4 forward;
-    float sides[4];
-    float projection[4];
     uint32_t screen[4];
     DepthPyramid::Level levels[kMaxPyramidLevels];
     float bands[kRingBands][2];
@@ -58,30 +55,6 @@ struct MeshletVertex {
     float position[4] = {};
     float normal[4] = {};
 };
-
-void fillCamera(const sf::Camera& camera, uint32_t width, uint32_t height, FrameConstants* out) {
-    const float aspect = static_cast<float>(width) / static_cast<float>(height);
-    const sf::CameraMatrices matrices = sf::cameraMatrices(camera, aspect);
-    out->clipFromWorld = matrices.viewProj;
-    for (int row = 0; row < 3; ++row) {
-        for (int column = 0; column < 4; ++column) {
-            out->viewRows[row].Elements[column] = matrices.view.Elements[column][row];
-        }
-    }
-    const float x = matrices.proj.Elements[0][0];
-    const float y = matrices.proj.Elements[1][1];
-    out->right = sf::vec4(camera.right() * (1.0f / x), 0.0f);
-    out->up = sf::vec4(camera.up() * (1.0f / y), 0.0f);
-    out->forward = sf::vec4(camera.forward(), 0.0f);
-    out->sides[0] = x / std::sqrt(1.0f + x * x);
-    out->sides[1] = 1.0f / std::sqrt(1.0f + x * x);
-    out->sides[2] = y / std::sqrt(1.0f + y * y);
-    out->sides[3] = 1.0f / std::sqrt(1.0f + y * y);
-    out->projection[0] = x;
-    out->projection[1] = y;
-    out->projection[2] = camera.nearPlane;
-    out->projection[3] = y * static_cast<float>(height) * 0.5f;
-}
 
 }
 
@@ -671,9 +644,12 @@ void GpuDriven::record(sf::CommandList& cmd, const DemoFrame& frame, const DemoT
     cmd.barrier({}, textures);
 
     FrameConstants constants = {};
-    fillCamera(frame.camera, target.width, target.height, &constants);
     const double seconds = static_cast<double>(frame.number) / 60.0;
-    constants.eye = sf::vec4(frame.camera.position, static_cast<float>(seconds));
+    constants.view =
+        cullingView(frame.camera, target.width, target.height, static_cast<float>(seconds));
+    constants.right = sf::vec4(frame.camera.right() * (1.0f / constants.view.projection[0]), 0.0f);
+    constants.up = sf::vec4(frame.camera.up() * (1.0f / constants.view.projection[1]), 0.0f);
+    constants.forward = sf::vec4(frame.camera.forward(), 0.0f);
     constants.screen[0] = target.width;
     constants.screen[1] = target.height;
     constants.screen[2] = static_cast<uint32_t>(pyramid_.levels().size());
