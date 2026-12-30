@@ -21,7 +21,6 @@ constexpr uint32_t kBuckets = kRingMeshes * kRingLods;
 constexpr uint32_t kPasses = 2;
 constexpr uint32_t kMaxLevels = 16;
 constexpr uint32_t kPyramidGroupSize = 8;
-constexpr uint32_t kReadbacks = 4;
 constexpr uint64_t kCountBytes = uint64_t{kBuckets} * kPasses * sizeof(uint32_t);
 constexpr uint64_t kReadbackBytes = kCountBytes + sizeof(uint32_t);
 constexpr uint32_t kDrawBytes = kBuckets * sizeof(sf::DrawIndexedArgs);
@@ -179,22 +178,12 @@ sf::Result GpuDriven::createWorkBuffers(sf::Device& device) {
         const sf::Result result = device.createBuffer(desc, buffer.out);
         if (result != sf::Result::Ok) return result;
     }
-    readbacks_.resize(kReadbacks);
-    for (Readback& readback : readbacks_) {
-        readback.demo = this;
-        sf::BufferDesc desc;
-        desc.name = "ring readback";
-        desc.size = kReadbackBytes;
-        desc.usage = sf::BufferUsage::CopyDst;
-        desc.memory = sf::Memory::Readback;
-        const sf::Result result = device.createBuffer(desc, &readback.buffer);
-        if (result != sf::Result::Ok) return result;
-    }
+    sf::Result result = readbacks_.init(device, "ring readback", kReadbackBytes, onRead, this);
+    if (result != sf::Result::Ok) return result;
     // nothing has been seen yet
     const std::vector<uint32_t> zeros(count);
     GpuUpload upload(device);
-    const sf::Result result =
-        upload.buffer(seen_, zeros.data(), uint64_t{count} * 4, sf::Access::ComputeWrite);
+    result = upload.buffer(seen_, zeros.data(), uint64_t{count} * 4, sf::Access::ComputeWrite);
     return result == sf::Result::Ok ? upload.finish() : result;
 }
 
@@ -542,7 +531,7 @@ void GpuDriven::shutdown(sf::Device& device) {
     device.waitIdle();
     destroySized(device);
     destroy(device, pipelines_);
-    for (const Readback& readback : readbacks_) device.destroy(readback.buffer);
+    readbacks_.shutdown();
     for (const sf::BufferHandle buffer :
          {vertices_, indices_, objects_, meshes_, materials_, seen_, counts_, instances_, draws_,
           drawCounts_, meshlets_, meshletsOf_, meshletVertices_, meshletTriangles_, ranges_,
@@ -692,18 +681,15 @@ void GpuDriven::draw(sf::CommandList& cmd, uint32_t pass, const FrameOffsets& of
     cmd.endRenderPass();
 }
 
-void GpuDriven::onRead(sf::Result result, const void* data, uint64_t size, void* user) {
-    auto* readback = static_cast<Readback*>(user);
-    readback->state = Readback::State::Free;
-    if (result != sf::Result::Ok || size != kReadbackBytes) return;
-    const auto* counts = static_cast<const uint32_t*>(data);
+void GpuDriven::onRead(const uint32_t* counts, uint32_t usedMeshes, void* user) {
+    auto* demo = static_cast<GpuDriven*>(user);
     Stats stats;
     for (uint32_t i = 0; i < kBuckets; ++i) {
         stats.objects += counts[i];
-        stats.triangles += uint64_t{counts[i]} * (readback->demo->scene_->meshes[i].indexCount / 3);
+        stats.triangles += uint64_t{counts[i]} * (demo->scene_->meshes[i].indexCount / 3);
     }
-    if (readback->usedMeshes) stats.triangles = counts[kCountBytes / sizeof(uint32_t)];
-    readback->demo->stats_ = stats;
+    if (usedMeshes != 0) stats.triangles = counts[kCountBytes / sizeof(uint32_t)];
+    demo->stats_ = stats;
 }
 
 std::string GpuDriven::status() const {
@@ -714,39 +700,24 @@ std::string GpuDriven::status() const {
     return text;
 }
 
-void GpuDriven::readStats() {
-    for (Readback& readback : readbacks_) {
-        if (readback.state != Readback::State::Copied) continue;
-        readback.state = Readback::State::Reading;
-        if (device_->readBuffer(readback.buffer, 0, kReadbackBytes, onRead, &readback) !=
-            sf::Result::Ok) {
-            readback.state = Readback::State::Free;
-        }
-    }
-}
-
 void GpuDriven::copyStats(sf::CommandList& cmd, bool usedMeshes) {
-    const auto free = std::find_if(readbacks_.begin(), readbacks_.end(), [](const Readback& item) {
-        return item.state == Readback::State::Free;
-    });
-    if (free == readbacks_.end()) return;
+    const sf::BufferHandle target = readbacks_.next(usedMeshes ? 1 : 0);
+    if (!target) return;
     constexpr sf::Access kRead = sf::Access::CopyRead;
     const sf::BufferBarrier barriers[] = {
-        {free->buffer, sf::Access::None, sf::Access::CopyWrite},
+        {target, sf::Access::None, sf::Access::CopyWrite},
         {counts_, sf::Access::ComputeRead | kRead, sf::Access::ComputeRead | kRead},
         {drawnTriangles_, sf::Access::GraphicsWrite, kRead}};
     cmd.barrier({barriers, hasMeshes_ ? 3u : 2u}, {});
-    cmd.copyBuffer(free->buffer, 0, counts_, 0, kCountBytes);
+    cmd.copyBuffer(target, 0, counts_, 0, kCountBytes);
     if (hasMeshes_) {
-        cmd.copyBuffer(free->buffer, kCountBytes, drawnTriangles_, 0, sizeof(uint32_t));
+        cmd.copyBuffer(target, kCountBytes, drawnTriangles_, 0, sizeof(uint32_t));
     }
-    free->state = Readback::State::Copied;
-    free->usedMeshes = usedMeshes;
 }
 
 void GpuDriven::record(sf::CommandList& cmd, const DemoFrame& frame, const DemoTarget& target) {
     // the copy in the frame before has been submitted by now
-    readStats();
+    readbacks_.read();
     const std::vector<uint8_t>& cullParams = target.params[0];
     const std::vector<uint8_t>& drawParams = target.params[2];
     sf::TextureBarrier textures[2];

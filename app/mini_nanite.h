@@ -9,6 +9,7 @@
 #include "gpu_texture.h"
 #include "mini_nanite_scene.h"
 #include "program_layout.h"
+#include "readbacks.h"
 #include "sameframe/rhi.h"
 
 // billions of triangles, where the GPU picks a level of detail for each small piece of each object
@@ -118,14 +119,6 @@ private:
         uint32_t mesh = 0;
     };
 
-    // a copy of the counts, on its way to stats_
-    struct Readback {
-        enum class State : uint8_t { Free, Copied, Reading };
-        MiniNanite* demo = nullptr;
-        sameframe::BufferHandle buffer;
-        State state = State::Free;
-    };
-
     sameframe::Result uploadScene(sameframe::Device& device);
     sameframe::Result createWorkBuffers(sameframe::Device& device);
     static sameframe::Result createCulling(sameframe::Device& device,
@@ -163,14 +156,12 @@ private:
               bool usesMeshes, const DemoTarget& target) const;
     void shade(sameframe::CommandList& cmd, const FrameOffsets& offsets,
                const DemoTarget& target) const;
-    void readStats();
     void copyStats(sameframe::CommandList& cmd);
-    static void onRead(sameframe::Result result, const void* data, uint64_t size, void* user);
+    static void onRead(const uint32_t* counts, uint32_t tag, void* user);
 
     uint32_t instanceCount_ = 0;
     uint32_t detail_ = 0;
     std::shared_ptr<const NaniteScene> scene_;
-    sameframe::Device* device_ = nullptr;
     Stats stats_;
     bool hasMeshes_ = false;
     bool hasAtomic64_ = false;
@@ -190,7 +181,7 @@ private:
     sameframe::BufferHandle visible_;
     sameframe::BufferHandle counts_;
     sameframe::BufferHandle args_;
-    std::vector<Readback> readbacks_;
+    Readbacks readbacks_;
     Pipelines pipelines_;
 
     Level size_;

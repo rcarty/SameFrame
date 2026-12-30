@@ -9,6 +9,7 @@
 #include "gpu_driven_scene.h"
 #include "gpu_texture.h"
 #include "program_layout.h"
+#include "readbacks.h"
 #include "sameframe/rhi.h"
 
 // a planet with a ring of a million rocks, where the GPU picks what to draw
@@ -93,15 +94,6 @@ private:
         uint32_t padding = 0;
     };
 
-    // a copy of the counts, on its way to stats_
-    struct Readback {
-        enum class State : uint8_t { Free, Copied, Reading };
-        GpuDriven* demo = nullptr;
-        sameframe::BufferHandle buffer;
-        State state = State::Free;
-        bool usedMeshes = false;
-    };
-
     sameframe::Result uploadScene(sameframe::Device& device);
     sameframe::Result uploadMeshlets(sameframe::Device& device);
     sameframe::Result createWorkBuffers(sameframe::Device& device);
@@ -140,9 +132,8 @@ private:
     // null draws with the vertex shader
     void draw(sameframe::CommandList& cmd, uint32_t pass, const FrameOffsets& offsets,
               const MeshPush* mesh, const DemoTarget& target) const;
-    void readStats();
     void copyStats(sameframe::CommandList& cmd, bool usedMeshes);
-    static void onRead(sameframe::Result result, const void* data, uint64_t size, void* user);
+    static void onRead(const uint32_t* counts, uint32_t usedMeshes, void* user);
 
     uint32_t objectCount_ = 0;
     std::shared_ptr<const RingScene> scene_;
@@ -172,7 +163,7 @@ private:
     sameframe::BufferHandle ranges_;
     sameframe::BufferHandle meshDraws_;
     sameframe::BufferHandle drawnTriangles_;
-    std::vector<Readback> readbacks_;
+    Readbacks readbacks_;
     // one for each material, or one array without bindless
     std::vector<GpuTexture> textures_;
     sameframe::SamplerHandle sampler_;

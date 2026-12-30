@@ -64,7 +64,6 @@ struct Push {
 };
 
 constexpr uint32_t kPyramidGroupSize = 8;
-constexpr uint32_t kReadbacks = 4;
 constexpr uint64_t kCountBytes = uint64_t{kCounts} * sizeof(uint32_t);
 constexpr sf::Format kIdFormat = sf::Format::R32Uint;
 constexpr size_t kGeometryEntries = 7;
@@ -92,7 +91,6 @@ void MiniNanite::startCamera(sf::OrbitController& orbit, sf::Camera& camera) con
 }
 
 sf::Result MiniNanite::init(sf::Device& device) {
-    device_ = &device;
     const sf::Feature features = device.caps().features;
     hasMeshes_ = sf::hasAny(features, sf::Feature::MeshShader);
     // Slang can't write these for WebGPU yet
@@ -153,18 +151,7 @@ sf::Result MiniNanite::createWorkBuffers(sf::Device& device) {
         const sf::Result result = device.createBuffer(desc, buffer.out);
         if (result != sf::Result::Ok) return result;
     }
-    readbacks_.resize(kReadbacks);
-    for (Readback& readback : readbacks_) {
-        readback.demo = this;
-        sf::BufferDesc desc;
-        desc.name = "nanite readback";
-        desc.size = kCountBytes;
-        desc.usage = sf::BufferUsage::CopyDst;
-        desc.memory = sf::Memory::Readback;
-        const sf::Result result = device.createBuffer(desc, &readback.buffer);
-        if (result != sf::Result::Ok) return result;
-    }
-    return sf::Result::Ok;
+    return readbacks_.init(device, "nanite readback", kCountBytes, onRead, this);
 }
 
 sf::Result MiniNanite::setShaders(sf::Device& device, sf::Span<const sf::ShaderProgram> programs,
@@ -484,7 +471,7 @@ void MiniNanite::shutdown(sf::Device& device) {
     device.waitIdle();
     destroySized(device);
     destroy(device, pipelines_);
-    for (const Readback& readback : readbacks_) device.destroy(readback.buffer);
+    readbacks_.shutdown();
     for (const sf::BufferHandle buffer :
          {instances_, sculptures_, clusters_, vertices_, triangles_, corners_, numbers_, batches_,
           later_, visible_, counts_, args_}) {
@@ -642,11 +629,7 @@ void MiniNanite::shade(sf::CommandList& cmd, const FrameOffsets& offsets,
     cmd.endRenderPass();
 }
 
-void MiniNanite::onRead(sf::Result result, const void* data, uint64_t size, void* user) {
-    auto* readback = static_cast<Readback*>(user);
-    readback->state = Readback::State::Free;
-    if (result != sf::Result::Ok || size != kCountBytes) return;
-    const auto* counts = static_cast<const uint32_t*>(data);
+void MiniNanite::onRead(const uint32_t* counts, uint32_t /*tag*/, void* user) {
     Stats stats;
     stats.instances = counts[kInstanceCount];
     stats.clusters = counts[kHardwareCount] + counts[kComputeCount];
@@ -654,7 +637,7 @@ void MiniNanite::onRead(sf::Result result, const void* data, uint64_t size, void
     stats.computeTriangles = counts[kComputeTriangles];
     stats.ranOut = std::max(counts[kBatchCount], counts[kBatchCount + 1]) > kMaxBatches ||
                    std::max(counts[kHardwareCount], counts[kComputeCount]) > kMaxVisible;
-    readback->demo->stats_ = stats;
+    static_cast<MiniNanite*>(user)->stats_ = stats;
 }
 
 std::string MiniNanite::status() const {
@@ -669,29 +652,15 @@ std::string MiniNanite::status() const {
     return text;
 }
 
-void MiniNanite::readStats() {
-    for (Readback& readback : readbacks_) {
-        if (readback.state != Readback::State::Copied) continue;
-        readback.state = Readback::State::Reading;
-        if (device_->readBuffer(readback.buffer, 0, kCountBytes, onRead, &readback) !=
-            sf::Result::Ok) {
-            readback.state = Readback::State::Free;
-        }
-    }
-}
-
 void MiniNanite::copyStats(sf::CommandList& cmd) {
-    const auto free = std::find_if(readbacks_.begin(), readbacks_.end(), [](const Readback& item) {
-        return item.state == Readback::State::Free;
-    });
-    if (free == readbacks_.end()) return;
+    const sf::BufferHandle target = readbacks_.next();
+    if (!target) return;
     constexpr sf::Access kRead = sf::Access::ComputeRead | sf::Access::GraphicsRead;
     const sf::BufferBarrier barriers[] = {
-        {free->buffer, sf::Access::None, sf::Access::CopyWrite},
+        {target, sf::Access::None, sf::Access::CopyWrite},
         {counts_, kRead | sf::Access::CopyRead, kRead | sf::Access::CopyRead}};
     cmd.barrier(barriers, {});
-    cmd.copyBuffer(free->buffer, 0, counts_, 0, kCountBytes);
-    free->state = Readback::State::Copied;
+    cmd.copyBuffer(target, 0, counts_, 0, kCountBytes);
 }
 
 bool MiniNanite::copyConstants(sf::CommandList& cmd, const DemoFrame& frame,
@@ -748,7 +717,7 @@ bool MiniNanite::copyConstants(sf::CommandList& cmd, const DemoFrame& frame,
 
 void MiniNanite::record(sf::CommandList& cmd, const DemoFrame& frame, const DemoTarget& target) {
     // the copy in the frame before has been submitted by now
-    readStats();
+    readbacks_.read();
     const bool freeze = uintParam(target.params[kCull], pipelines_.freezeOffset) != 0;
     // frozen frames draw the last lists again, so you can fly around and see what was picked
     const bool culling = !freeze || !frozen_;

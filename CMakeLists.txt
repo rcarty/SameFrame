@@ -300,6 +300,8 @@ add_library(sameframe_demos STATIC
   app/program_layout.h
   app/ray_scene.cpp
   app/ray_scene.h
+  app/readbacks.cpp
+  app/readbacks.h
   app/scene_files.cpp
   app/scene_files.h
   app/shader_params.cpp
