@@ -19,9 +19,8 @@ public:
     DifferenceView(const DifferenceView&) = delete;
     DifferenceView& operator=(const DifferenceView&) = delete;
 
-    // these three go between Ui::beginFrame() and Ui::endFrame()
-    // `pane` counts from 0, which is the one the others are compared with
-    // only draw() needs the heat map
+    // call these three between Ui::beginFrame() and Ui::endFrame()
+    // pane 0 is the one the others are compared with, and only draw() needs the heat map
     void update(size_t pane, const sameframe::Image& first, const sameframe::Image& other,
                 bool heatMap);
     void draw(size_t pane, const Rect& rect, const std::string& label);

@@ -16,9 +16,8 @@ struct WorkerOptions {
     bool validate = true;
 };
 
-// Takes orders on stdin and answers on stdout, so that a driver can only crash this process.
-// "run <backends> <folder>" runs a case, and "save <backends> <folder>" writes its compiled code.
-// Every answer starts with @, because drivers print things too.
+// takes orders like "run <backends> <folder>" on stdin, so a driver can only crash this process
+// answers on stdout start with @, as drivers print things too
 int runWorker(const WorkerOptions& options);
 
 // the line that says what's wrong, as Slang prints the code around it too
