@@ -424,74 +424,58 @@ if(WIN32)
   set(CMAKE_TEST_LAUNCHER ${CMAKE_BINARY_DIR}/run_quietly.exe)
 endif()
 
-add_executable(triangle_test tests/triangle_test.cpp)
-target_link_libraries(triangle_test PRIVATE sameframe_demos)
-sameframe_options(triangle_test)
+function(sameframe_test_program name library)
+  add_executable(${name} ${ARGN})
+  target_link_libraries(${name} PRIVATE ${library})
+  sameframe_options(${name})
+endfunction()
 
-add_executable(same_image_test tests/same_image_test.cpp)
-target_link_libraries(same_image_test PRIVATE sameframe_demos)
-sameframe_options(same_image_test)
-add_test(NAME same_image COMMAND same_image_test "${CMAKE_SOURCE_DIR}/shaders")
-set_tests_properties(same_image PROPERTIES SKIP_RETURN_CODE 77)
+# exits with 77 if it can't run here
+function(sameframe_skippable_test name)
+  add_test(NAME ${name} COMMAND ${ARGN})
+  set_tests_properties(${name} PROPERTIES SKIP_RETURN_CODE 77)
+endfunction()
 
-add_executable(timing_test tests/timing_test.cpp)
-target_link_libraries(timing_test PRIVATE sameframe_demos)
-sameframe_options(timing_test)
-add_test(NAME timing COMMAND timing_test "${CMAKE_SOURCE_DIR}/shaders")
+sameframe_test_program(triangle_test sameframe_demos tests/triangle_test.cpp)
+
+sameframe_test_program(same_image_test sameframe_demos tests/same_image_test.cpp)
+sameframe_skippable_test(same_image same_image_test "${CMAKE_SOURCE_DIR}/shaders")
+
+sameframe_test_program(timing_test sameframe_demos tests/timing_test.cpp)
+sameframe_skippable_test(timing timing_test "${CMAKE_SOURCE_DIR}/shaders")
 # other tests would get in the way of the times
-set_tests_properties(timing PROPERTIES SKIP_RETURN_CODE 77 RUN_SERIAL ON)
+set_tests_properties(timing PROPERTIES RUN_SERIAL ON)
 
-add_executable(gltf_test tests/gltf_test.cpp)
-target_link_libraries(gltf_test PRIVATE sameframe_demos)
-sameframe_options(gltf_test)
+sameframe_test_program(gltf_test sameframe_demos tests/gltf_test.cpp)
 add_test(NAME gltf COMMAND gltf_test "${CMAKE_SOURCE_DIR}/shaders" "${CMAKE_SOURCE_DIR}/assets/materials.glb")
 
-add_executable(shader_check_test tests/shader_check_test.cpp)
-target_link_libraries(shader_check_test PRIVATE sameframe_demos)
-sameframe_options(shader_check_test)
-add_test(NAME shader_check COMMAND shader_check_test "${CMAKE_SOURCE_DIR}/shaders")
-set_tests_properties(shader_check PROPERTIES SKIP_RETURN_CODE 77)
+sameframe_test_program(shader_check_test sameframe_demos tests/shader_check_test.cpp)
+sameframe_skippable_test(shader_check shader_check_test "${CMAKE_SOURCE_DIR}/shaders")
 
-add_executable(gpu_driven_test tests/gpu_driven_test.cpp)
-target_link_libraries(gpu_driven_test PRIVATE sameframe_demos)
-sameframe_options(gpu_driven_test)
-add_test(NAME gpu_driven COMMAND gpu_driven_test "${CMAKE_SOURCE_DIR}/shaders")
-set_tests_properties(gpu_driven PROPERTIES SKIP_RETURN_CODE 77)
+sameframe_test_program(gpu_driven_test sameframe_demos tests/gpu_driven_test.cpp)
+sameframe_skippable_test(gpu_driven gpu_driven_test "${CMAKE_SOURCE_DIR}/shaders")
 
-add_executable(meshlet_test tests/meshlet_test.cpp)
-target_link_libraries(meshlet_test PRIVATE sameframe_demos)
-sameframe_options(meshlet_test)
+sameframe_test_program(meshlet_test sameframe_demos tests/meshlet_test.cpp)
 add_test(NAME meshlets COMMAND meshlet_test)
 
-add_executable(cluster_lods_test tests/cluster_lods_test.cpp)
-target_link_libraries(cluster_lods_test PRIVATE sameframe_demos)
-sameframe_options(cluster_lods_test)
+sameframe_test_program(cluster_lods_test sameframe_demos tests/cluster_lods_test.cpp)
 add_test(NAME cluster_lods COMMAND cluster_lods_test)
 
-add_executable(mini_nanite_test tests/mini_nanite_test.cpp)
-target_link_libraries(mini_nanite_test PRIVATE sameframe_demos)
-sameframe_options(mini_nanite_test)
-add_test(NAME mini_nanite COMMAND mini_nanite_test "${CMAKE_SOURCE_DIR}/shaders")
-set_tests_properties(mini_nanite PROPERTIES SKIP_RETURN_CODE 77)
+sameframe_test_program(mini_nanite_test sameframe_demos tests/mini_nanite_test.cpp)
+sameframe_skippable_test(mini_nanite mini_nanite_test "${CMAKE_SOURCE_DIR}/shaders")
 
-add_executable(rhi_test tests/rhi_test.cpp)
-target_link_libraries(rhi_test PRIVATE sameframe_demos)
-sameframe_options(rhi_test)
+sameframe_test_program(rhi_test sameframe_demos tests/rhi_test.cpp)
 sameframe_shader(rhi_test tests/rhi_compute.slang computeMain compute)
 sameframe_shader(rhi_test tests/rhi_draw.slang vertexMain vertex)
 sameframe_shader(rhi_test tests/rhi_draw.slang fragmentMain fragment)
 
-add_executable(bindless_test tests/bindless_test.cpp tests/gpu_sort/sort_harness.cpp)
-target_link_libraries(bindless_test PRIVATE sameframe_demos)
-sameframe_options(bindless_test)
+sameframe_test_program(bindless_test sameframe_demos tests/bindless_test.cpp tests/gpu_sort/sort_harness.cpp)
 
 add_library(sameframe_compare STATIC src/compare/numbers.cpp src/compare/numbers.h)
 target_include_directories(sameframe_compare PUBLIC src)
 sameframe_options(sameframe_compare)
 
-add_executable(numbers_test tests/numbers_test.cpp)
-target_link_libraries(numbers_test PRIVATE sameframe_compare)
-sameframe_options(numbers_test)
+sameframe_test_program(numbers_test sameframe_compare tests/numbers_test.cpp)
 add_test(NAME numbers COMMAND numbers_test)
 
 add_library(sameframe_strict STATIC
@@ -514,9 +498,7 @@ target_include_directories(sameframe_strict PUBLIC tests)
 target_link_libraries(sameframe_strict PUBLIC sameframe_demos sameframe_compare)
 sameframe_options(sameframe_strict)
 
-add_executable(strict_test tests/strict/main.cpp)
-target_link_libraries(strict_test PRIVATE sameframe_strict)
-sameframe_options(strict_test)
+sameframe_test_program(strict_test sameframe_strict tests/strict/main.cpp)
 
 # looks at git on every build, but only rewrites the header if the commit changed
 add_custom_target(sameframe_version
@@ -533,66 +515,51 @@ target_link_libraries(sameframe_report PUBLIC sameframe_strict)
 sameframe_options(sameframe_report)
 target_link_libraries(sameframe PRIVATE sameframe_report)
 
-add_executable(report_test tests/report_test.cpp)
-target_link_libraries(report_test PRIVATE sameframe_report)
-sameframe_options(report_test)
-add_test(NAME report COMMAND report_test "${CMAKE_SOURCE_DIR}/shaders")
-set_tests_properties(report PROPERTIES SKIP_RETURN_CODE 77)
+sameframe_test_program(report_test sameframe_report tests/report_test.cpp)
+sameframe_skippable_test(report report_test "${CMAKE_SOURCE_DIR}/shaders")
 
-add_executable(ray_query_test tests/ray_query_test.cpp tests/gpu_sort/sort_harness.cpp)
-target_link_libraries(ray_query_test PRIVATE sameframe_demos)
-sameframe_options(ray_query_test)
-
-add_executable(mesh_shader_test tests/mesh_shader_test.cpp tests/gpu_sort/sort_harness.cpp)
-target_link_libraries(mesh_shader_test PRIVATE sameframe_demos)
-sameframe_options(mesh_shader_test)
-
-add_executable(ui_test tests/ui_test.cpp)
-target_link_libraries(ui_test PRIVATE sameframe_demos)
-target_compile_definitions(ui_test PRIVATE SDL_MAIN_HANDLED)
-sameframe_options(ui_test)
-
-add_executable(gpu_sort_test tests/gpu_sort/sort_test.cpp tests/gpu_sort/sort_cases.cpp
+sameframe_test_program(ray_query_test sameframe_demos
+  tests/ray_query_test.cpp
   tests/gpu_sort/sort_harness.cpp)
-target_link_libraries(gpu_sort_test PRIVATE sameframe_demos)
-sameframe_options(gpu_sort_test)
 
-add_executable(mpm_test tests/mpm_test.cpp tests/gpu_sort/sort_harness.cpp)
-target_link_libraries(mpm_test PRIVATE sameframe_demos)
-sameframe_options(mpm_test)
+sameframe_test_program(mesh_shader_test sameframe_demos
+  tests/mesh_shader_test.cpp
+  tests/gpu_sort/sort_harness.cpp)
+
+sameframe_test_program(ui_test sameframe_demos tests/ui_test.cpp)
+target_compile_definitions(ui_test PRIVATE SDL_MAIN_HANDLED)
+
+sameframe_test_program(gpu_sort_test sameframe_demos
+  tests/gpu_sort/sort_test.cpp
+  tests/gpu_sort/sort_cases.cpp
+  tests/gpu_sort/sort_harness.cpp)
+
+sameframe_test_program(mpm_test sameframe_demos tests/mpm_test.cpp tests/gpu_sort/sort_harness.cpp)
 foreach(material jelly sand snow liquid)
-  add_test(NAME mpm_${material} COMMAND mpm_test "${CMAKE_SOURCE_DIR}/shaders" ${material})
-  set_tests_properties(mpm_${material} PROPERTIES SKIP_RETURN_CODE 77)
+  sameframe_skippable_test(mpm_${material} mpm_test "${CMAKE_SOURCE_DIR}/shaders" ${material})
 endforeach()
 
-add_executable(ocean_test tests/ocean_test.cpp tests/gpu_sort/sort_harness.cpp)
-target_link_libraries(ocean_test PRIVATE sameframe_demos)
-sameframe_options(ocean_test)
-add_test(NAME ocean COMMAND ocean_test "${CMAKE_SOURCE_DIR}/shaders")
-set_tests_properties(ocean PROPERTIES SKIP_RETURN_CODE 77)
+sameframe_test_program(ocean_test sameframe_demos tests/ocean_test.cpp tests/gpu_sort/sort_harness.cpp)
+sameframe_skippable_test(ocean ocean_test "${CMAKE_SOURCE_DIR}/shaders")
 
-add_executable(gpu_sort_bench tests/gpu_sort/sort_bench.cpp tests/gpu_sort/sort_cases.cpp
+sameframe_test_program(gpu_sort_bench sameframe_demos
+  tests/gpu_sort/sort_bench.cpp
+  tests/gpu_sort/sort_cases.cpp
   tests/gpu_sort/sort_harness.cpp)
-target_link_libraries(gpu_sort_bench PRIVATE sameframe_demos)
-sameframe_options(gpu_sort_bench)
 
 foreach(backend IN LISTS SAMEFRAME_BACKENDS)
   foreach(test rhi gpu_sort)
-    add_test(NAME ${test}_${backend} COMMAND ${test}_test "${CMAKE_BINARY_DIR}/shaders" ${backend})
-    set_tests_properties(${test}_${backend} PROPERTIES SKIP_RETURN_CODE 77)
+    sameframe_skippable_test(${test}_${backend} ${test}_test "${CMAKE_BINARY_DIR}/shaders" ${backend})
   endforeach()
   foreach(test triangle ui)
-    add_test(NAME ${test}_${backend} COMMAND ${test}_test "${CMAKE_SOURCE_DIR}/shaders" ${backend})
-    set_tests_properties(${test}_${backend} PROPERTIES SKIP_RETURN_CODE 77)
+    sameframe_skippable_test(${test}_${backend} ${test}_test "${CMAKE_SOURCE_DIR}/shaders" ${backend})
   endforeach()
   foreach(test bindless ray_query mesh_shader)
-    add_test(NAME ${test}_${backend} COMMAND ${test}_test "${CMAKE_SOURCE_DIR}/tests" ${backend})
-    set_tests_properties(${test}_${backend} PROPERTIES SKIP_RETURN_CODE 77)
+    sameframe_skippable_test(${test}_${backend} ${test}_test "${CMAKE_SOURCE_DIR}/tests" ${backend})
   endforeach()
-  add_test(NAME strict_${backend} COMMAND strict_test "${CMAKE_SOURCE_DIR}/tests/strict" ${backend})
-  add_test(NAME strict_broken_${backend}
-    COMMAND strict_test "${CMAKE_SOURCE_DIR}/tests/strict" --broken ${backend})
-  set_tests_properties(strict_${backend} strict_broken_${backend} PROPERTIES SKIP_RETURN_CODE 77)
+  sameframe_skippable_test(strict_${backend} strict_test "${CMAKE_SOURCE_DIR}/tests/strict" ${backend})
+  sameframe_skippable_test(strict_broken_${backend} strict_test
+    "${CMAKE_SOURCE_DIR}/tests/strict" --broken ${backend})
 endforeach()
 if(APPLE)
   # Metal's own checks, which stop the test when something's wrong
@@ -600,15 +567,11 @@ if(APPLE)
     ray_query_metal mesh_shader_metal strict_metal strict_broken_metal PROPERTIES ENVIRONMENT MTL_DEBUG_LAYER=1)
 endif()
 
-add_executable(access_tracker_test tests/access_tracker_test.cpp)
+sameframe_test_program(access_tracker_test sameframe_rhi tests/access_tracker_test.cpp)
 target_include_directories(access_tracker_test PRIVATE src)
-target_link_libraries(access_tracker_test PRIVATE sameframe_rhi)
-sameframe_options(access_tracker_test)
 add_test(NAME access_tracker COMMAND access_tracker_test)
 
-add_executable(image_compare_test tests/image_compare_test.cpp)
-target_link_libraries(image_compare_test PRIVATE sameframe_image)
-sameframe_options(image_compare_test)
+sameframe_test_program(image_compare_test sameframe_image tests/image_compare_test.cpp)
 add_test(NAME image_compare COMMAND image_compare_test)
 set_tests_properties(image_compare PROPERTIES FIXTURES_SETUP compare_images)
 add_test(NAME image_compare_cli
@@ -616,46 +579,32 @@ add_test(NAME image_compare_cli
           -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/image_compare_cli.cmake)
 set_tests_properties(image_compare_cli PROPERTIES FIXTURES_REQUIRED compare_images)
 
-add_executable(camera_test tests/camera_test.cpp)
-target_link_libraries(camera_test PRIVATE sameframe_camera)
-sameframe_options(camera_test)
+sameframe_test_program(camera_test sameframe_camera tests/camera_test.cpp)
 add_test(NAME camera COMMAND camera_test)
 
-add_executable(layout_test tests/layout_test.cpp)
-target_link_libraries(layout_test PRIVATE sameframe_demos)
-sameframe_options(layout_test)
+sameframe_test_program(layout_test sameframe_demos tests/layout_test.cpp)
 add_test(NAME layout COMMAND layout_test)
 
-add_executable(error_log_test tests/error_log_test.cpp)
-target_link_libraries(error_log_test PRIVATE sameframe_demos)
-sameframe_options(error_log_test)
+sameframe_test_program(error_log_test sameframe_demos tests/error_log_test.cpp)
 add_test(NAME error_log COMMAND error_log_test)
 
 if("webgpu" IN_LIST SAMEFRAME_BACKENDS)
-  add_executable(bad_pipeline_test tests/bad_pipeline_test.cpp)
-  target_link_libraries(bad_pipeline_test PRIVATE sameframe_demos)
-  sameframe_options(bad_pipeline_test)
-  add_test(NAME bad_pipeline COMMAND bad_pipeline_test)
-  set_tests_properties(bad_pipeline PROPERTIES SKIP_RETURN_CODE 77)
+  sameframe_test_program(bad_pipeline_test sameframe_demos tests/bad_pipeline_test.cpp)
+  sameframe_skippable_test(bad_pipeline bad_pipeline_test)
 endif()
 
-add_executable(shader_program_test tests/shader_program_test.cpp)
-target_link_libraries(shader_program_test PRIVATE sameframe_shader)
-sameframe_options(shader_program_test)
+sameframe_test_program(shader_program_test sameframe_shader tests/shader_program_test.cpp)
 add_test(NAME shader_program COMMAND shader_program_test "${CMAKE_SOURCE_DIR}/shaders")
 
-add_executable(shader_hunt_test tests/shader_hunt_test.cpp)
-target_link_libraries(shader_hunt_test PRIVATE shader_hunt_core)
-sameframe_options(shader_hunt_test)
+sameframe_test_program(shader_hunt_test shader_hunt_core tests/shader_hunt_test.cpp)
 add_test(NAME shader_hunt COMMAND shader_hunt_test)
-add_executable(shader_hunt_report_test
+sameframe_test_program(shader_hunt_report_test shader_hunt_core
   tests/shader_hunt_report_test.cpp
   tools/shader_hunt/gpu_runner.cpp
   tools/shader_hunt/report.cpp
   tools/shader_hunt/worker.cpp)
 target_include_directories(shader_hunt_report_test PRIVATE tests)
-target_link_libraries(shader_hunt_report_test PRIVATE shader_hunt_core sameframe_demos)
-sameframe_options(shader_hunt_report_test)
+target_link_libraries(shader_hunt_report_test PRIVATE sameframe_demos)
 add_test(NAME shader_hunt_report COMMAND shader_hunt_report_test)
 add_test(NAME shader_hunt_cli
   COMMAND ${CMAKE_COMMAND} -DTOOL=$<TARGET_FILE:shader_hunt>
