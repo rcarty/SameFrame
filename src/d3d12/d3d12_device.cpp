@@ -487,12 +487,11 @@ Result D3D12Device::readTimestamps(TimestampHeapHandle heap, uint32_t first, uin
     return Result::Ok;
 }
 
-void D3D12Device::finishRead(const PendingRead& read, Result result) {
+void D3D12Device::finishRead(const PendingRead& read) {
     if (read.heap) {
         const D3D12TimestampHeap* heap = timestampHeaps.get(read.heap);
-        if (!heap) result = Result::InvalidArgument;
-        if (result != Result::Ok) {
-            read.fn(result, nullptr, 0, read.user);
+        if (!heap) {
+            read.fn(Result::InvalidArgument, nullptr, 0, read.user);
             return;
         }
         std::vector<uint64_t> times(heap->mapped + read.offset,
@@ -505,9 +504,8 @@ void D3D12Device::finishRead(const PendingRead& read, Result result) {
         return;
     }
     const D3D12Buffer* buffer = buffers.get(read.buffer);
-    if (!buffer) result = Result::InvalidArgument;
-    if (result != Result::Ok) {
-        read.fn(result, nullptr, 0, read.user);
+    if (!buffer) {
+        read.fn(Result::InvalidArgument, nullptr, 0, read.user);
         return;
     }
     read.fn(Result::Ok, static_cast<const char*>(buffer->mapped) + read.offset, read.size,
@@ -523,7 +521,7 @@ void D3D12Device::poll() {
         [this](const PendingRead& read) { return !isComplete(read.submitValue); });
     ready.assign(pending, reads_.end());
     reads_.erase(pending, reads_.end());
-    for (const PendingRead& read : ready) finishRead(read, Result::Ok);
+    for (const PendingRead& read : ready) finishRead(read);
 }
 
 TransientAlloc D3D12Device::allocTransient(uint64_t size, uint32_t alignment) {

@@ -744,18 +744,17 @@ Result VulkanDevice::readTimestamps(TimestampHeapHandle heap, uint32_t first, ui
     return Result::Ok;
 }
 
-void VulkanDevice::finishRead(const PendingRead& read, Result result) {
+void VulkanDevice::finishRead(const PendingRead& read) {
     if (read.heap) {
         const VulkanTimestampHeap* heap = timestampHeaps.get(read.heap);
         std::vector<uint64_t> times(read.size);
         const uint64_t bytes = read.size * sizeof(uint64_t);
-        if (heap && result == Result::Ok) {
+        Result result = Result::InvalidArgument;
+        if (heap) {
             result = toResult(
                 vk.vkGetQueryPoolResults(device, heap->pool, static_cast<uint32_t>(read.offset),
                                          static_cast<uint32_t>(read.size), bytes, times.data(),
                                          sizeof(uint64_t), VK_QUERY_RESULT_64_BIT));
-        } else if (!heap) {
-            result = Result::InvalidArgument;
         }
         for (uint64_t& time : times) {
             time = static_cast<uint64_t>(static_cast<double>(time) *
@@ -766,9 +765,8 @@ void VulkanDevice::finishRead(const PendingRead& read, Result result) {
         return;
     }
     const VulkanBuffer* buffer = buffers.get(read.buffer);
-    if (!buffer) result = Result::InvalidArgument;
-    if (result != Result::Ok) {
-        read.fn(result, nullptr, 0, read.user);
+    if (!buffer) {
+        read.fn(Result::InvalidArgument, nullptr, 0, read.user);
         return;
     }
     vmaInvalidateAllocation(allocator_, buffer->allocation, read.offset, read.size);
@@ -785,7 +783,7 @@ void VulkanDevice::poll() {
         [this](const PendingRead& read) { return !isComplete(read.submitValue); });
     ready.assign(pending, reads_.end());
     reads_.erase(pending, reads_.end());
-    for (const PendingRead& read : ready) finishRead(read, Result::Ok);
+    for (const PendingRead& read : ready) finishRead(read);
 }
 
 TransientAlloc VulkanDevice::allocTransient(uint64_t size, uint32_t alignment) {

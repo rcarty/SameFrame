@@ -411,7 +411,7 @@ private:
     void destroySurface(D3D12Surface& surface);
     Result signal();
     void collect(D3D12Garbage& garbage);
-    void finishRead(const PendingRead& read, Result result);
+    void finishRead(const PendingRead& read);
 
     static void CALLBACK onDebugMessage(D3D12_MESSAGE_CATEGORY category,
                                         D3D12_MESSAGE_SEVERITY severity, D3D12_MESSAGE_ID id,

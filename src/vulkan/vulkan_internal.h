@@ -337,7 +337,7 @@ private:
     void destroySurface(VulkanSurface& surface);
     Result queueSubmit(const VkSubmitInfo2& info);
     void collect(Garbage& garbage);
-    void finishRead(const PendingRead& read, Result result);
+    void finishRead(const PendingRead& read);
 
     static VKAPI_ATTR VkBool32 VKAPI_CALL onDebugMessage(
         VkDebugUtilsMessageSeverityFlagBitsEXT severity, VkDebugUtilsMessageTypeFlagsEXT types,
