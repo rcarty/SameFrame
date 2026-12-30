@@ -1,4 +1,5 @@
 import gpu_culling;
+import spin;
 
 // these match mini_nanite.cpp, mini_nanite_scene.h and cluster_lods.h
 static const uint kClusterTriangles = 96;
@@ -7,7 +8,6 @@ static const uint kMaxLevels = 16;
 static const uint kMaxBatches = 262144;  // for each pass
 static const uint kMaxVisible = 262144;  // each for the hardware and compute rasterisers
 static const uint kRowGroups = 65535;    // the most that every GPU can start along x
-static const float kTau = 6.2831853;
 
 // where each count is in the counts buffer
 static const uint kBatchCount = 0;  // for each pass
@@ -75,34 +75,9 @@ struct Frame
     uint4 options;                 // instances, whether before can be used
 };
 
-// turns by an angle around an axis
-struct Spin
-{
-    float3 axis;
-    float angle;
-
-    float3 apply(float3 v)
-    {
-        float c = cos(angle);
-        return v * c + cross(axis, v) * sin(angle) + axis * dot(axis, v) * (1 - c);
-    }
-};
-
-float3 unpackDirection(float2 packed)
-{
-    float3 v = float3(packed, 1 - abs(packed.x) - abs(packed.y));
-    float under = max(-v.z, 0);
-    v.x += v.x < 0 ? under : -under;
-    v.y += v.y < 0 ? under : -under;
-    return normalize(v);
-}
-
 Spin spinOf(Instance instance, float seconds)
 {
-    Spin spin;
-    spin.axis = unpackDirection(instance.axis);
-    spin.angle = frac(instance.turn + instance.turnsPerSecond * seconds) * kTau;
-    return spin;
+    return Spin(instance.axis, instance.turn, instance.turnsPerSecond, seconds);
 }
 
 float snorm16(uint bits)

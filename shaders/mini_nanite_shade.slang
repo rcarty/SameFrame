@@ -1,6 +1,7 @@
 // works out what's at each pixel from its ID alone, so hidden triangles are never shaded
 import mini_nanite_common;
 import mini_nanite_geometry;
+import spin;
 import ui;
 
 struct Params

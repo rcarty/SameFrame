@@ -1,10 +1,10 @@
 import gpu_culling;
+import spin;
 
 // these match gpu_driven.cpp and gpu_driven_scene.h
 static const uint kLods = 5;
 static const uint kBuckets = 45;  // every mesh at every level of detail
 static const uint kBands = 64;
-static const float kTau = 6.2831853;
 
 struct Object
 {
@@ -47,22 +47,7 @@ float3 objectCenter(Object object, Frame frame)
     return float3(p.x * turn.x + p.z * turn.y, p.y, p.z * turn.x - p.x * turn.y);
 }
 
-float3 unpackAxis(float2 packed)
+Spin spinOf(Object object, float seconds)
 {
-    float3 v = float3(packed, 1 - abs(packed.x) - abs(packed.y));
-    float under = max(-v.z, 0);
-    v.x += v.x < 0 ? under : -under;
-    v.y += v.y < 0 ? under : -under;
-    return normalize(v);
-}
-
-float3 spin(float3 v, float3 axis, float angle)
-{
-    float c = cos(angle);
-    return v * c + cross(axis, v) * sin(angle) + axis * dot(axis, v) * (1 - c);
-}
-
-float spinAngle(Object object, ConstantBuffer<Frame> frame)
-{
-    return frac(object.turn + object.turnsPerSecond * frame.view.eye.w) * kTau;
+    return Spin(object.axis, object.turn, object.turnsPerSecond, seconds);
 }

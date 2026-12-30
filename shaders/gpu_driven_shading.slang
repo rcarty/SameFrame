@@ -1,6 +1,7 @@
 // what drawing with a vertex shader and with a mesh shader have in common
 import bindless;
 import gpu_driven_common;
+import spin;
 import ui;
 
 struct Params
@@ -69,12 +70,11 @@ struct VertexOutput
 VertexOutput transform(float3 position, float3 normal, uint instance, uint meshlet)
 {
     Object object = drawing.objects[instance & 0xfffffff];
-    float3 axis = unpackAxis(object.axis);
-    float angle = spinAngle(object, drawing.frame);
+    Spin spin = spinOf(object, drawing.frame.view.eye.w);
     VertexOutput output;
-    output.world = objectCenter(object, drawing.frame) + spin(position, axis, angle) * object.centerRadius.w;
+    output.world = objectCenter(object, drawing.frame) + spin.apply(position) * object.centerRadius.w;
     output.position = mul(drawing.frame.view.clipFromWorld, float4(output.world, 1));
-    output.normal = spin(normal, axis, angle);
+    output.normal = spin.apply(normal);
     output.local = position;
     output.localNormal = normal;
     output.material = object.material;

@@ -2,6 +2,7 @@ import gpu_culling;
 import gpu_driven_common;
 import gpu_driven_meshlets;
 import gpu_driven_shading;
+import spin;
 
 static const uint kMeshletSize = 64;  // the most vertices, and the most triangles
 
@@ -68,17 +69,16 @@ TaskRange findRange(uint group)
 bool isVisible(Meshlet meshlet, uint instance)
 {
     Object object = drawing.objects[instance & 0xfffffff];
-    float3 axis = unpackAxis(object.axis);
-    float angle = spinAngle(object, data.culledFrame);
-    float scale = object.centerRadius.w;
-    float3 center = objectCenter(object, data.culledFrame) + spin(meshlet.sphere.xyz, axis, angle) * scale;
-    float radius = meshlet.sphere.w * scale;
     View view = data.culledFrame.view;
+    Spin spin = spinOf(object, view.eye.w);
+    float scale = object.centerRadius.w;
+    float3 center = objectCenter(object, data.culledFrame) + spin.apply(meshlet.sphere.xyz) * scale;
+    float radius = meshlet.sphere.w * scale;
     float3 viewCenter = toView(center, view);
     if (!inView(viewCenter, radius, view)) return false;
     // every triangle faces away, https://github.com/zeux/meshoptimizer#mesh-shading
     float3 fromEye = center - view.eye.xyz;
-    if (dot(fromEye, spin(meshlet.cone.xyz, axis, angle)) >= meshlet.cone.w * length(fromEye) + radius) return false;
+    if (dot(fromEye, spin.apply(meshlet.cone.xyz)) >= meshlet.cone.w * length(fromEye) + radius) return false;
     // the first pass draws what the depth pyramid is made from
     if (push.pass == 0 || push.occlusion == 0) return true;
     return !isHidden(viewCenter, radius, view, data.culledFrame.screen, data.culledFrame.levels, data.pyramid);
