@@ -43,7 +43,7 @@ Five were already known, and they're marked. The states of the reports are from 
 | SPIRV-Cross | Doesn't rename a value called `input`, `sample` or another keyword | Not reported yet |
 | Microsoft's DXC | Rejects valid code that can never run | [Reported](https://github.com/microsoft/DirectXShaderCompiler/issues/9241) |
 | Microsoft's DXC | Makes code that its own checker rejects, from a short loop that can stop early | Not reported yet |
-| Microsoft's DXC | Makes loops that its own checker rejects as not "reducible", with shader model 6.6 | Reported |
+| Microsoft's DXC | Makes loops that its own checker rejects as not "reducible", with shader model 6.6 | [Reported](https://github.com/microsoft/DirectXShaderCompiler/issues/9245) |
 | Google's Dawn, WebGPU | Puts brackets round a cast, so the next `&` reads as "address of" | Not reported yet |
 | NVIDIA, Vulkan and D3D12 | Runs out of memory on `4294967295 / x < y` | Fixed in driver 621.47, before we reported it |
 | NVIDIA, D3D12 | Runs out of memory on a small loop inside another one, which writes to an array | Not reported yet |
