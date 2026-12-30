@@ -6,6 +6,7 @@
 #include <vector>
 
 #include "demo.h"
+#include "depth_pyramid.h"
 #include "gpu_texture.h"
 #include "mini_nanite_scene.h"
 #include "program_layout.h"
@@ -43,13 +44,6 @@ public:
     Stats stats() const { return stats_; }
 
 private:
-    struct Level {
-        uint32_t start = 0;
-        uint32_t width = 0;
-        uint32_t height = 0;
-        uint32_t padding = 0;
-    };
-
     // these match mini_nanite_common.slang
     struct View {
         sameframe::Mat4 clipFromWorld;
@@ -58,7 +52,6 @@ private:
         float sides[4] = {};
         float projection[4] = {};
     };
-    static constexpr uint32_t kPixelLevels = 16;
     struct FrameConstants {
         View now;
         View before;
@@ -66,14 +59,14 @@ private:
         sameframe::Vec4 up;
         sameframe::Vec4 forward;
         uint32_t screen[4] = {};
-        Level levels[kPixelLevels];
+        DepthPyramid::Level levels[kMaxPyramidLevels];
         uint32_t options[4] = {};
     };
 
     struct Pipelines {
         ProgramLayout cullLayout;
         ProgramLayout argsLayout;
-        ProgramLayout pyramidLayout;
+        PyramidPipelines pyramid;
         ProgramLayout drawLayout;
         ProgramLayout rasterLayout;
         ProgramLayout shadeLayout;
@@ -82,8 +75,6 @@ private:
         sameframe::PipelineHandle instances;
         sameframe::PipelineHandle clusters;
         sameframe::PipelineHandle args;
-        sameframe::PipelineHandle firstLevel;
-        sameframe::PipelineHandle nextLevel;
         sameframe::PipelineHandle draw;
         sameframe::PipelineHandle clear;
         sameframe::PipelineHandle raster;
@@ -125,8 +116,6 @@ private:
                                            const sameframe::ShaderProgram& program, Pipelines* out);
     sameframe::Result createArgs(sameframe::Device& device, const sameframe::ShaderProgram& program,
                                  Pipelines* out) const;
-    static sameframe::Result createPyramid(sameframe::Device& device,
-                                           const sameframe::ShaderProgram& program, Pipelines* out);
     sameframe::Result createDrawing(sameframe::Device& device,
                                     const sameframe::ShaderProgram& program, Pipelines* out) const;
     sameframe::Result createRaster(sameframe::Device& device,
@@ -151,7 +140,6 @@ private:
                        const DemoTarget& target, bool culling, FrameOffsets* out);
     void cull(sameframe::CommandList& cmd, uint32_t pass, const FrameOffsets& offsets) const;
     void raster(sameframe::CommandList& cmd, uint32_t pass, const FrameOffsets& offsets) const;
-    void buildPyramid(sameframe::CommandList& cmd) const;
     void draw(sameframe::CommandList& cmd, uint32_t pass, const FrameOffsets& offsets,
               bool usesMeshes, const DemoTarget& target) const;
     void shade(sameframe::CommandList& cmd, const FrameOffsets& offsets,
@@ -184,11 +172,9 @@ private:
     Readbacks readbacks_;
     Pipelines pipelines_;
 
-    Level size_;
-    std::vector<Level> levels_;
     GpuTexture depth_;
     GpuTexture ids_;
-    sameframe::BufferHandle pyramid_;
+    DepthPyramid pyramid_;
     sameframe::BufferHandle pixels_;
     SizedGroups sizedGroups_;
 };

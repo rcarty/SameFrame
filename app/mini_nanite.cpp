@@ -63,7 +63,6 @@ struct Push {
     uint32_t step = 0;
 };
 
-constexpr uint32_t kPyramidGroupSize = 8;
 constexpr uint64_t kCountBytes = uint64_t{kCounts} * sizeof(uint32_t);
 constexpr sf::Format kIdFormat = sf::Format::R32Uint;
 constexpr size_t kGeometryEntries = 7;
@@ -160,14 +159,15 @@ sf::Result MiniNanite::setShaders(sf::Device& device, sf::Span<const sf::ShaderP
     SizedGroups groups;
     sf::Result result = createCulling(device, programs[kCull], &next);
     if (result == sf::Result::Ok) result = createArgs(device, programs[kArgs], &next);
-    if (result == sf::Result::Ok) result = createPyramid(device, programs[kPyramid], &next);
+    if (result == sf::Result::Ok) result = next.pyramid.init(device, programs[kPyramid], 3);
     if (result == sf::Result::Ok) result = createDrawing(device, programs[kDraw], &next);
     if (result == sf::Result::Ok) result = createShading(device, programs[kShade], format, &next);
     if (result == sf::Result::Ok) result = createRaster(device, programs[kRaster], &next);
     if (result == sf::Result::Ok && hasMeshes_) {
         result = createMeshDrawing(device, programs[kMesh], &next);
     }
-    if (result == sf::Result::Ok && pyramid_) result = createSizedGroups(device, next, &groups);
+    if (result == sf::Result::Ok && pyramid_.buffer())
+        result = createSizedGroups(device, next, &groups);
     if (result != sf::Result::Ok) {
         destroy(device, groups);
         destroy(device, next);
@@ -216,20 +216,6 @@ sf::Result MiniNanite::createArgs(sf::Device& device, const sf::ShaderProgram& p
     result = createGroup(device, program, out->argsLayout, entries, &out->argsGroup);
     if (result != sf::Result::Ok) return result;
     return createKernel(device, program, out->argsLayout, "argsMain", &out->args);
-}
-
-sf::Result MiniNanite::createPyramid(sf::Device& device, const sf::ShaderProgram& program,
-                                     Pipelines* out) {
-    if (!hasEntries(program, 0, 3)) return sf::Result::InvalidArgument;
-    const ProgramLayout& layout = out->pyramidLayout;
-    sf::Result result = out->pyramidLayout.init(device, withPlainDepth(program, 0, 0));
-    if (result == sf::Result::Ok) {
-        result = createKernel(device, program, layout, "firstMain", &out->firstLevel);
-    }
-    if (result == sf::Result::Ok) {
-        result = createKernel(device, program, layout, "nextMain", &out->nextLevel);
-    }
-    return result;
 }
 
 sf::Result MiniNanite::createGeometry(sf::Device& device, const sf::ShaderProgram& program,
@@ -357,7 +343,7 @@ sf::Result MiniNanite::createSizedGroups(sf::Device& device, const Pipelines& pi
     culling[0].size = pipelines.cullParamsBytes;
     culling[1].buffer = device.transientBuffer();
     culling[1].size = sizeof(FrameConstants);
-    const sf::BufferHandle buffers[] = {instances_, sculptures_, clusters_, pyramid_,
+    const sf::BufferHandle buffers[] = {instances_, sculptures_, clusters_, pyramid_.buffer(),
                                         batches_,   later_,      visible_,  counts_};
     for (size_t i = 0; i < std::size(buffers); ++i) culling[i + 2].buffer = buffers[i];
     sf::Result result =
@@ -367,8 +353,8 @@ sf::Result MiniNanite::createSizedGroups(sf::Device& device, const Pipelines& pi
     sf::BindGroupEntry pyramid[3];
     pyramid[0].texture = depth_.view;
     pyramid[1].buffer = pixels_;
-    pyramid[2].buffer = pyramid_;
-    result = createGroup(device, "nanite pyramid", pipelines.pyramidLayout.group(0), pyramid,
+    pyramid[2].buffer = pyramid_.buffer();
+    result = createGroup(device, "nanite pyramid", pipelines.pyramid.layout.group(0), pyramid,
                          &out->pyramid);
     if (result != sf::Result::Ok) return result;
 
@@ -397,9 +383,8 @@ void MiniNanite::destroy(sf::Device& device, const SizedGroups& groups) {
 
 void MiniNanite::destroy(sf::Device& device, Pipelines& pipelines) {
     for (const sf::PipelineHandle pipeline :
-         {pipelines.reset, pipelines.instances, pipelines.clusters, pipelines.args,
-          pipelines.firstLevel, pipelines.nextLevel, pipelines.draw, pipelines.clear,
-          pipelines.raster, pipelines.shade, pipelines.mesh}) {
+         {pipelines.reset, pipelines.instances, pipelines.clusters, pipelines.args, pipelines.draw,
+          pipelines.clear, pipelines.raster, pipelines.shade, pipelines.mesh}) {
         device.destroy(pipeline);
     }
     for (const sf::BindGroupHandle group :
@@ -407,10 +392,10 @@ void MiniNanite::destroy(sf::Device& device, Pipelines& pipelines) {
           pipelines.shadeGeometry, pipelines.meshGeometry, pipelines.meshSettings}) {
         device.destroy(group);
     }
+    pipelines.pyramid.shutdown(device);
     for (ProgramLayout* layout :
-         {&pipelines.cullLayout, &pipelines.argsLayout, &pipelines.pyramidLayout,
-          &pipelines.drawLayout, &pipelines.rasterLayout, &pipelines.shadeLayout,
-          &pipelines.meshLayout}) {
+         {&pipelines.cullLayout, &pipelines.argsLayout, &pipelines.drawLayout,
+          &pipelines.rasterLayout, &pipelines.shadeLayout, &pipelines.meshLayout}) {
         layout->shutdown(device);
     }
 }
@@ -428,25 +413,12 @@ sf::Result MiniNanite::resize(sf::Device& device, uint32_t width, uint32_t heigh
     result = createTexture(device, ids, &ids_);
     if (result != sf::Result::Ok) return result;
 
-    uint32_t texels = 0;
-    size_.width = width;
-    size_.height = height;
-    Level level = size_;
-    do {
-        level.start = texels;
-        level.width = (level.width + 1) / 2;
-        level.height = (level.height + 1) / 2;
-        texels += level.width * level.height;
-        levels_.push_back(level);
-    } while ((level.width > 1 || level.height > 1) && levels_.size() < kPixelLevels);
-    sf::BufferDesc desc;
-    desc.name = "nanite depth pyramid";
-    desc.size = uint64_t{texels} * sizeof(float);
-    desc.usage = sf::BufferUsage::Storage;
-    result = device.createBuffer(desc, &pyramid_);
+    result = pyramid_.init(device, "nanite depth pyramid", width, height);
     if (result != sf::Result::Ok) return result;
+    sf::BufferDesc desc;
     desc.name = "nanite pixels";
     desc.size = uint64_t{width} * height * sizeof(uint64_t);
+    desc.usage = sf::BufferUsage::Storage;
     result = device.createBuffer(desc, &pixels_);
     if (result != sf::Result::Ok) return result;
     hasPyramid_ = false;
@@ -456,14 +428,12 @@ sf::Result MiniNanite::resize(sf::Device& device, uint32_t width, uint32_t heigh
 
 void MiniNanite::destroySized(sf::Device& device) {
     destroy(device, sizedGroups_);
-    device.destroy(pyramid_);
+    pyramid_.shutdown(device);
     device.destroy(pixels_);
     ::destroy(device, depth_);
     ::destroy(device, ids_);
     sizedGroups_ = {};
-    pyramid_ = {};
     pixels_ = {};
-    levels_.clear();
 }
 
 void MiniNanite::shutdown(sf::Device& device) {
@@ -546,7 +516,8 @@ void MiniNanite::raster(sf::CommandList& cmd, uint32_t pass, const FrameOffsets&
     cmd.barrier(before, {});
     if (pass == 0) {
         use(pipelines_.clear);
-        cmd.dispatch(groupsFor(size_.width, kGroupSize), size_.height, 1);
+        const DepthPyramid::Level& size = pyramid_.depthSize();
+        cmd.dispatch(groupsFor(size.width, kGroupSize), size.height, 1);
         cmd.barrier(written, {});
     }
     for (push.step = 0; push.step < (hasAtomic64_ ? 1u : 2u); ++push.step) {
@@ -555,28 +526,6 @@ void MiniNanite::raster(sf::CommandList& cmd, uint32_t pass, const FrameOffsets&
         cmd.dispatchIndirect(args_, uint64_t{pass} * sizeof(Args) + offsetof(Args, raster));
     }
     cmd.barrier(after, {});
-}
-
-void MiniNanite::buildPyramid(sf::CommandList& cmd) const {
-    sf::BufferBarrier barrier[] = {{pyramid_, sf::Access::ComputeRead, sf::Access::ComputeWrite}};
-    cmd.barrier(barrier, {});
-    barrier[0].before = sf::Access::ComputeWrite;
-    struct {
-        Level from;
-        Level to;
-    } push;
-    for (size_t i = 0; i < levels_.size(); ++i) {
-        if (i > 0) cmd.barrier(barrier, {});
-        push.from = i > 0 ? levels_[i - 1] : size_;
-        push.to = levels_[i];
-        cmd.setPipeline(i == 0 ? pipelines_.firstLevel : pipelines_.nextLevel);
-        cmd.setBindGroup(0, sizedGroups_.pyramid);
-        cmd.setPushConstants(&push, sizeof(push));
-        cmd.dispatch(groupsFor(push.to.width, kPyramidGroupSize),
-                     groupsFor(push.to.height, kPyramidGroupSize), 1);
-    }
-    barrier[0].after = sf::Access::ComputeRead;
-    cmd.barrier(barrier, {});
 }
 
 void MiniNanite::draw(sf::CommandList& cmd, uint32_t pass, const FrameOffsets& offsets,
@@ -695,9 +644,9 @@ bool MiniNanite::copyConstants(sf::CommandList& cmd, const DemoFrame& frame,
     constants.forward = sf::vec4(camera.forward(), 0.0f);
     constants.screen[0] = target.width;
     constants.screen[1] = target.height;
-    constants.screen[2] = static_cast<uint32_t>(levels_.size());
+    constants.screen[2] = static_cast<uint32_t>(pyramid_.levels().size());
     constants.screen[3] = pipelines_.encodeSrgb ? 1 : 0;
-    std::copy(levels_.begin(), levels_.end(), constants.levels);
+    std::copy(pyramid_.levels().begin(), pyramid_.levels().end(), constants.levels);
     constants.options[0] = static_cast<uint32_t>(scene_->instances.size());
     constants.options[1] = hasPyramid_ ? 1 : 0;
     if (culling) before_ = view;
@@ -752,7 +701,7 @@ void MiniNanite::record(sf::CommandList& cmd, const DemoFrame& frame, const Demo
         textures[0].after = sf::Access::ComputeRead;
         cmd.barrier({}, {textures, 1});
         compute("cull the rest", [&] {
-            buildPyramid(cmd);
+            pyramid_.build(cmd, pipelines_.pyramid, sizedGroups_.pyramid, sf::Access::ComputeRead);
             cull(cmd, 1, offsets);
         });
         textures[0].before = sf::Access::ComputeRead;

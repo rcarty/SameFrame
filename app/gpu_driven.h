@@ -6,6 +6,7 @@
 #include <vector>
 
 #include "demo.h"
+#include "depth_pyramid.h"
 #include "gpu_driven_scene.h"
 #include "gpu_texture.h"
 #include "program_layout.h"
@@ -38,24 +39,15 @@ public:
     Stats stats() const { return stats_; }
 
 private:
-    struct Level {
-        uint32_t start = 0;
-        uint32_t width = 0;
-        uint32_t height = 0;
-        uint32_t padding = 0;
-    };
-
     struct Pipelines {
         ProgramLayout cullLayout;
-        ProgramLayout pyramidLayout;
+        PyramidPipelines pyramid;
         ProgramLayout drawLayout;
         ProgramLayout tasksLayout;
         ProgramLayout meshLayout;
         sameframe::PipelineHandle reset;
         sameframe::PipelineHandle cull;
         sameframe::PipelineHandle draws;
-        sameframe::PipelineHandle firstLevel;
-        sameframe::PipelineHandle nextLevel;
         sameframe::PipelineHandle objects;
         sameframe::PipelineHandle sky;
         sameframe::PipelineHandle tasks;
@@ -102,8 +94,6 @@ private:
 
     static sameframe::Result createCulling(sameframe::Device& device,
                                            const sameframe::ShaderProgram& program, Pipelines* out);
-    static sameframe::Result createPyramid(sameframe::Device& device,
-                                           const sameframe::ShaderProgram& program, Pipelines* out);
     sameframe::Result createDrawing(sameframe::Device& device,
                                     const sameframe::ShaderProgram& program,
                                     sameframe::Format format, Pipelines* out) const;
@@ -125,7 +115,6 @@ private:
     void waitForWrites(sameframe::CommandList& cmd) const;
     void cull(sameframe::CommandList& cmd, uint32_t pass, const FrameOffsets& offsets) const;
     void listTasks(sameframe::CommandList& cmd, uint32_t pass, const FrameOffsets& offsets) const;
-    void buildPyramid(sameframe::CommandList& cmd) const;
     void drawIndexed(sameframe::CommandList& cmd, uint32_t pass, const FrameOffsets& offsets) const;
     void drawMeshlets(sameframe::CommandList& cmd, const MeshPush& push,
                       const FrameOffsets& offsets) const;
@@ -169,9 +158,7 @@ private:
     sameframe::SamplerHandle sampler_;
     Pipelines pipelines_;
 
-    Level depthSize_;
-    std::vector<Level> levels_;
     GpuTexture depth_;
-    sameframe::BufferHandle pyramid_;
+    DepthPyramid pyramid_;
     SizedGroups sizedGroups_;
 };

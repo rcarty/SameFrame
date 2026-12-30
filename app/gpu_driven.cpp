@@ -4,7 +4,6 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdio>
-#include <cstring>
 #include <iterator>
 #include <utility>
 
@@ -14,13 +13,11 @@ namespace sf = sameframe;
 
 namespace {
 
-constexpr const char* kShaders[] = {"gpu_driven_cull", "gpu_driven_pyramid", "gpu_driven_draw",
+constexpr const char* kShaders[] = {"gpu_driven_cull", "depth_pyramid", "gpu_driven_draw",
                                     "gpu_driven_tasks", "gpu_driven_mesh"};
 constexpr size_t kMeshShaders = 2;  // the last ones, which need Feature::MeshShader
 constexpr uint32_t kBuckets = kRingMeshes * kRingLods;
 constexpr uint32_t kPasses = 2;
-constexpr uint32_t kMaxLevels = 16;
-constexpr uint32_t kPyramidGroupSize = 8;
 constexpr uint64_t kCountBytes = uint64_t{kBuckets} * kPasses * sizeof(uint32_t);
 constexpr uint64_t kReadbackBytes = kCountBytes + sizeof(uint32_t);
 constexpr uint32_t kDrawBytes = kBuckets * sizeof(sf::DrawIndexedArgs);
@@ -36,7 +33,7 @@ struct FrameConstants {
     float sides[4];
     float projection[4];
     uint32_t screen[4];
-    uint32_t levels[kMaxLevels][4];
+    DepthPyramid::Level levels[kMaxPyramidLevels];
     float bands[kRingBands][2];
 };
 
@@ -240,7 +237,7 @@ sf::Result GpuDriven::setShaders(sf::Device& device, sf::Span<const sf::ShaderPr
     Pipelines next;
     SizedGroups groups;
     sf::Result result = createCulling(device, programs[0], &next);
-    if (result == sf::Result::Ok) result = createPyramid(device, programs[1], &next);
+    if (result == sf::Result::Ok) result = next.pyramid.init(device, programs[1], 2);
     if (result == sf::Result::Ok) result = createDrawing(device, programs[2], format, &next);
     if (hasMeshes_) {
         if (result == sf::Result::Ok) result = createTasks(device, programs[3], &next);
@@ -248,7 +245,8 @@ sf::Result GpuDriven::setShaders(sf::Device& device, sf::Span<const sf::ShaderPr
             result = createMeshDrawing(device, programs[4], format, &next);
         }
     }
-    if (result == sf::Result::Ok && pyramid_) result = createSizedGroups(device, next, &groups);
+    if (result == sf::Result::Ok && pyramid_.buffer())
+        result = createSizedGroups(device, next, &groups);
     if (result != sf::Result::Ok) {
         destroy(device, groups);
         destroy(device, next);
@@ -280,19 +278,6 @@ sf::Result GpuDriven::createCulling(sf::Device& device, const sf::ShaderProgram&
     }
     if (result == sf::Result::Ok) {
         result = createKernel(device, program, out->cullLayout, "drawsMain", &out->draws);
-    }
-    return result;
-}
-
-sf::Result GpuDriven::createPyramid(sf::Device& device, const sf::ShaderProgram& program,
-                                    Pipelines* out) {
-    if (!hasEntries(program, 0, 2)) return sf::Result::InvalidArgument;
-    sf::Result result = out->pyramidLayout.init(device, withPlainDepth(program, 0, 0));
-    if (result == sf::Result::Ok) {
-        result = createKernel(device, program, out->pyramidLayout, "firstMain", &out->firstLevel);
-    }
-    if (result == sf::Result::Ok) {
-        result = createKernel(device, program, out->pyramidLayout, "nextMain", &out->nextLevel);
     }
     return result;
 }
@@ -434,7 +419,7 @@ sf::Result GpuDriven::createSizedGroups(sf::Device& device, const Pipelines& pip
     entries[1].size = sizeof(FrameConstants);
     entries[2].buffer = objects_;
     entries[3].buffer = meshes_;
-    entries[4].buffer = pyramid_;
+    entries[4].buffer = pyramid_.buffer();
     entries[5].buffer = seen_;
     entries[6].buffer = counts_;
     entries[7].buffer = instances_;
@@ -446,8 +431,8 @@ sf::Result GpuDriven::createSizedGroups(sf::Device& device, const Pipelines& pip
 
     sf::BindGroupEntry depthEntries[2];
     depthEntries[0].texture = depth_.view;
-    depthEntries[1].buffer = pyramid_;
-    result = createGroup(device, "ring pyramid", pipelines.pyramidLayout.group(0), depthEntries,
+    depthEntries[1].buffer = pyramid_.buffer();
+    result = createGroup(device, "ring pyramid", pipelines.pyramid.layout.group(0), depthEntries,
                          &out->pyramid);
     if (result != sf::Result::Ok || !hasMeshes_) return result;
 
@@ -459,7 +444,7 @@ sf::Result GpuDriven::createSizedGroups(sf::Device& device, const Pipelines& pip
     meshEntries[3].buffer = meshletTriangles_;
     meshEntries[4].buffer = ranges_;
     meshEntries[5].buffer = instances_;
-    meshEntries[6].buffer = pyramid_;
+    meshEntries[6].buffer = pyramid_.buffer();
     meshEntries[7].buffer = drawnTriangles_;
     return createGroup(device, "ring meshlets", pipelines.meshLayout.group(0), meshEntries,
                        &out->meshlets);
@@ -473,9 +458,8 @@ void GpuDriven::destroy(sf::Device& device, const SizedGroups& groups) {
 
 void GpuDriven::destroy(sf::Device& device, Pipelines& pipelines) {
     for (const sf::PipelineHandle pipeline :
-         {pipelines.reset, pipelines.cull, pipelines.draws, pipelines.firstLevel,
-          pipelines.nextLevel, pipelines.objects, pipelines.sky, pipelines.tasks,
-          pipelines.meshObjects}) {
+         {pipelines.reset, pipelines.cull, pipelines.draws, pipelines.objects, pipelines.sky,
+          pipelines.tasks, pipelines.meshObjects}) {
         device.destroy(pipeline);
     }
     for (const sf::BindGroupHandle group :
@@ -483,7 +467,7 @@ void GpuDriven::destroy(sf::Device& device, Pipelines& pipelines) {
         device.destroy(group);
     }
     pipelines.cullLayout.shutdown(device);
-    pipelines.pyramidLayout.shutdown(device);
+    pipelines.pyramid.shutdown(device);
     pipelines.drawLayout.shutdown(device);
     pipelines.tasksLayout.shutdown(device);
     pipelines.meshLayout.shutdown(device);
@@ -495,22 +479,7 @@ sf::Result GpuDriven::resize(sf::Device& device, uint32_t width, uint32_t height
         createDepth(device, "ring depth", width, height, &depth_, sf::TextureUsage::Sampled);
     if (result != sf::Result::Ok) return result;
 
-    uint32_t texels = 0;
-    depthSize_.width = width;
-    depthSize_.height = height;
-    Level level = depthSize_;
-    do {
-        level.start = texels;
-        level.width = (level.width + 1) / 2;
-        level.height = (level.height + 1) / 2;
-        texels += level.width * level.height;
-        levels_.push_back(level);
-    } while ((level.width > 1 || level.height > 1) && levels_.size() < kMaxLevels);
-    sf::BufferDesc bufferDesc;
-    bufferDesc.name = "ring depth pyramid";
-    bufferDesc.size = uint64_t{texels} * sizeof(float);
-    bufferDesc.usage = sf::BufferUsage::Storage;
-    result = device.createBuffer(bufferDesc, &pyramid_);
+    result = pyramid_.init(device, "ring depth pyramid", width, height);
     if (result != sf::Result::Ok) return result;
     // a frozen view can't use the new one yet
     culledOcclusion_ = 0;
@@ -519,11 +488,9 @@ sf::Result GpuDriven::resize(sf::Device& device, uint32_t width, uint32_t height
 
 void GpuDriven::destroySized(sf::Device& device) {
     destroy(device, sizedGroups_);
-    device.destroy(pyramid_);
+    pyramid_.shutdown(device);
     ::destroy(device, depth_);
     sizedGroups_ = {};
-    pyramid_ = {};
-    levels_.clear();
 }
 
 void GpuDriven::shutdown(sf::Device& device) {
@@ -601,30 +568,6 @@ void GpuDriven::listTasks(sf::CommandList& cmd, uint32_t pass, const FrameOffset
                                        {meshDraws_, kWrite, sf::Access::IndirectRead},
                                        {drawnTriangles_, kWrite, kDrawn}};
     cmd.barrier(after, {});
-}
-
-void GpuDriven::buildPyramid(sf::CommandList& cmd) const {
-    sf::BufferBarrier barrier[] = {{pyramid_, sf::Access::ComputeRead, sf::Access::ComputeWrite}};
-    if (hasMeshes_) barrier[0].before = barrier[0].before | sf::Access::GraphicsRead;
-    cmd.barrier(barrier, {});
-    barrier[0].before = sf::Access::ComputeWrite;
-    struct {
-        Level from;
-        Level to;
-    } push;
-    for (size_t i = 0; i < levels_.size(); ++i) {
-        if (i > 0) cmd.barrier(barrier, {});
-        push.from = i > 0 ? levels_[i - 1] : depthSize_;
-        push.to = levels_[i];
-        cmd.setPipeline(i == 0 ? pipelines_.firstLevel : pipelines_.nextLevel);
-        cmd.setBindGroup(0, sizedGroups_.pyramid);
-        cmd.setPushConstants(&push, sizeof(push));
-        cmd.dispatch(groupsFor(push.to.width, kPyramidGroupSize),
-                     groupsFor(push.to.height, kPyramidGroupSize), 1);
-    }
-    barrier[0].after = sf::Access::ComputeRead;
-    if (hasMeshes_) barrier[0].after = barrier[0].after | sf::Access::GraphicsRead;
-    cmd.barrier(barrier, {});
 }
 
 void GpuDriven::drawIndexed(sf::CommandList& cmd, uint32_t pass,
@@ -733,9 +676,9 @@ void GpuDriven::record(sf::CommandList& cmd, const DemoFrame& frame, const DemoT
     constants.eye = sf::vec4(frame.camera.position, static_cast<float>(seconds));
     constants.screen[0] = target.width;
     constants.screen[1] = target.height;
-    constants.screen[2] = static_cast<uint32_t>(levels_.size());
+    constants.screen[2] = static_cast<uint32_t>(pyramid_.levels().size());
     constants.screen[3] = pipelines_.encodeSrgb ? 1 : 0;
-    std::memcpy(constants.levels, levels_.data(), levels_.size() * sizeof(Level));
+    std::copy(pyramid_.levels().begin(), pyramid_.levels().end(), constants.levels);
     for (uint32_t i = 0; i < kRingBands; ++i) {
         const double turns = seconds * double{scene_->bandTurnsPerSecond[i]};
         const auto angle = static_cast<float>((turns - std::floor(turns)) * 2.0) * sf::kPi;
@@ -789,7 +732,10 @@ void GpuDriven::record(sf::CommandList& cmd, const DemoFrame& frame, const DemoT
         pass.timestamps = target.timer->pass(pass.name);
         cmd.beginComputePass(pass);
         if (culling) {
-            buildPyramid(cmd);
+            const sf::Access readers = hasMeshes_
+                                           ? sf::Access::ComputeRead | sf::Access::GraphicsRead
+                                           : sf::Access::ComputeRead;
+            pyramid_.build(cmd, pipelines_.pyramid, sizedGroups_.pyramid, readers);
             cull(cmd, 1, offsets);
         }
         if (hasMeshes_) listTasks(cmd, 1, offsets);

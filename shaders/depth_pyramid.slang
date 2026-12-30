@@ -2,6 +2,9 @@
 struct Pyramid
 {
     Texture2D<float> depth;
+#ifdef COMPUTE_RASTER
+    StructuredBuffer<uint> pixels;  // from the compute rasteriser, an ID and then its depth
+#endif
     RWStructuredBuffer<float> texels;
 };
 ParameterBlock<Pyramid> pyramid;
@@ -15,7 +18,12 @@ struct Push
 
 float fromDepth(uint2 at)
 {
-    return pyramid.depth.Load(int3(min(at, push.from.yz - 1), 0));
+    at = min(at, push.from.yz - 1);
+    float depth = pyramid.depth.Load(int3(at, 0));
+#ifdef COMPUTE_RASTER
+    depth = max(depth, asfloat(pyramid.pixels[(at.y * push.from.y + at.x) * 2 + 1]));
+#endif
+    return depth;
 }
 
 float fromLevel(uint2 at)

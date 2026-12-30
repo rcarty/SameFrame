@@ -247,6 +247,8 @@ add_library(sameframe_demos STATIC
   app/data_files.h
   app/demo.cpp
   app/demo.h
+  app/depth_pyramid.cpp
+  app/depth_pyramid.h
   app/environment.cpp
   app/environment.h
   app/error_log.h
