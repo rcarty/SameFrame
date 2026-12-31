@@ -1,16 +1,23 @@
 # SameFrame
 
-SameFrame draws the same frame through Vulkan, D3D12, WebGPU, OpenGL and Metal, side by side, and tells you if they disagree. Shaders are written once in [Slang](https://shader-slang.org).
+**One shader, five graphics APIs, side by side.**
 
-![Sponza split between Vulkan, D3D12, WebGPU and OpenGL](.github/images/split.jpg)
+![Mini Nanite, Sponza and an ocean, each split between Vulkan, D3D12, WebGPU and OpenGL](.github/images/demos.webp)
 
-- **Check your own shader.** Give it a `.slang` file, and it says whether every API draws the same picture and how long each one takes.
-- **Find compiler and driver bugs.** It has small tests with known answers, and [a tool that writes random shaders](USAGE.md#hunting-for-shader-bugs) to catch the rest.
-- **Learn how the APIs differ.** Five backends sit behind [one small header](include/sameframe/rhi.h), with demos such as a small Nanite, an ocean, a million rocks and ray traced shadows.
+SameFrame draws the same frame with every API your computer has: Vulkan, D3D12, WebGPU, OpenGL and Metal. Drag a line across the picture to swap one for another. If they're all doing their job, you can't see the join.
+
+They aren't always. Drivers and shader compilers have bugs too, and with only one picture to look at, it's easy to blame your own code. With a few of them next to each other, the odd one out is hard to miss.
+
+## What it's good for
+
+- **Checking your own shader.** Drop in a [Slang](https://shader-slang.org) file and play with its sliders. SameFrame tells you if any API draws it differently, and how long each one takes.
+- **Catching bugs that aren't yours.** It has small tests with known answers, and [a tool that writes random shaders](USAGE.md#hunting-for-shader-bugs) until something breaks. It has already found plenty in real drivers and compilers.
+- **Learning how the APIs work.** Five backends sit behind [one small header](include/sameframe/rhi.h), and every demo runs on all of them, with no engine in the way.
+- **Having a play.** There's an ocean, a million rocks, squashy jelly, sand, snow and water, ray traced shadows, and a small Nanite.
 
 ![10,000 sculptures, and the same view with each cluster of triangles in its own colour](.github/images/mini_nanite.jpg)
 
-This is the mini Nanite demo, with 10,000 sculptures of a million triangles each. The right half colours the clusters the GPU picked to draw.
+That's the small Nanite: 10,000 sculptures, with a million triangles each. On the right, each cluster of triangles that the GPU picked to draw has its own colour.
 
 It's early days, so expect rough edges.
 
@@ -23,9 +30,11 @@ It's early days, so expect rough edges.
 
 ## Try it
 
-[Download it](https://github.com/rcarty/rc-sameframe/releases) for Windows or Linux (Ubuntu 24.04 or newer), unpack it anywhere and run `sameframe`. Windows may warn you that it doesn't know the app, as it isn't signed. On a Mac, build it yourself for now.
+There's no download yet, so [build it](#build-it) and run `build/release/sameframe`.
 
 Drag the lines to compare the APIs, drag the picture to look around, and pick another demo under **Demos**.
+
+![The app, with Sponza split between Vulkan, D3D12, WebGPU and OpenGL](.github/images/split.jpg)
 
 ## Check your own shader
 
@@ -63,8 +72,8 @@ sudo apt install git cmake ninja-build g++ libx11-dev libxcursor-dev libxext-dev
 Then, on any of them:
 
 ```sh
-git clone https://github.com/rcarty/rc-sameframe.git
-cd rc-sameframe
+git clone https://github.com/rcarty/SameFrame.git
+cd SameFrame
 cmake --preset release
 cmake --build --preset release
 build/release/sameframe
@@ -104,4 +113,4 @@ Open `build/web/sameframe.html` in Chrome 150 or later. Each page is a single fi
 
 ## Licence
 
-MIT, see [LICENSE](LICENSE). The libraries, fonts and pictures it uses have their own licences, listed in [third_party](third_party/README.md) and [assets](assets/CREDITS.md). The scene in the picture is Sponza, by Frank Meinl and Crytek.
+MIT, see [LICENSE](LICENSE). The libraries, fonts and pictures it uses have their own licences, listed in [third_party](third_party/README.md) and [assets](assets/CREDITS.md). The scene with the curtains is Sponza, by Frank Meinl and Crytek.
