@@ -1,4 +1,4 @@
-#if defined(SAMEFRAME_VULKAN_SDK)
+#if defined(__APPLE__)
 #include <dlfcn.h>
 
 #include <cstdlib>
@@ -10,6 +10,7 @@
 #include <cstring>
 #include <iterator>
 #include <new>
+#include <string>
 
 #include "format.h"
 #include "vulkan/vulkan_backend.h"
@@ -41,18 +42,33 @@ int adapterScore(VkPhysicalDeviceType type) {
     }
 }
 
-bool loadVulkan() {
-    if (volkInitialize() == VK_SUCCESS) return true;
-#if defined(SAMEFRAME_VULKAN_SDK)
-    // the loader doesn't look in its own SDK for drivers or layers
-    setenv("VK_DRIVER_FILES", SAMEFRAME_VULKAN_SDK "/share/vulkan/icd.d/libkosmickrisp_icd.json",
-           0);
-    setenv("VK_ADD_LAYER_PATH", SAMEFRAME_VULKAN_SDK "/share/vulkan/explicit_layer.d", 0);
-    void* loader = dlopen(SAMEFRAME_VULKAN_SDK "/lib/libvulkan.dylib", RTLD_NOW | RTLD_LOCAL);
+#if defined(__APPLE__)
+bool loadVulkanFrom(const char* file, const char* driver) {
+    void* loader = dlopen(file, RTLD_NOW | RTLD_LOCAL);
     void* entry = loader ? dlsym(loader, "vkGetInstanceProcAddr") : nullptr;
-    if (!entry) return false;
+    Dl_info info = {};
+    if (!entry || !dladdr(entry, &info)) return false;
+    // the loader doesn't look near itself for drivers
+    std::string path = info.dli_fname;
+    path.erase(path.rfind('/') + 1);
+    setenv("VK_DRIVER_FILES", (path + driver).c_str(), 0);
     volkInitializeCustom(reinterpret_cast<PFN_vkGetInstanceProcAddr>(entry));
     return true;
+}
+#endif
+
+bool loadVulkan() {
+#if defined(__APPLE__)
+    // macOS has no Vulkan of its own, so a download brings one
+    if (loadVulkanFrom("@executable_path/lib/libvulkan.dylib", "libkosmickrisp_icd.json")) {
+        return true;
+    }
+#endif
+    if (volkInitialize() == VK_SUCCESS) return true;
+#if defined(SAMEFRAME_VULKAN_SDK)
+    setenv("VK_ADD_LAYER_PATH", SAMEFRAME_VULKAN_SDK "/share/vulkan/explicit_layer.d", 0);
+    return loadVulkanFrom(SAMEFRAME_VULKAN_SDK "/lib/libvulkan.dylib",
+                          "../share/vulkan/icd.d/libkosmickrisp_icd.json");
 #else
     return false;
 #endif

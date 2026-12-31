@@ -28,4 +28,4 @@ Downloaded by CMake:
 | [D3D12MemoryAllocator](https://github.com/GPUOpen-LibrariesAndSDKs/D3D12MemoryAllocator) | Memory on D3D12 | MIT |
 | [DirectX 12 Agility SDK](https://www.nuget.org/packages/Microsoft.Direct3D.D3D12) | D3D12 itself | Microsoft's own |
 
-Windows builds also copy Microsoft's shader compilers from the Windows SDK. The fonts and pictures are in [assets/CREDITS.md](../assets/CREDITS.md).
+Windows builds also copy Microsoft's shader compilers from the Windows SDK. Mac downloads bring the [Vulkan loader](https://github.com/KhronosGroup/Vulkan-Loader) (Apache 2.0) and [KosmicKrisp](https://github.com/LunarG/KosmicKrisp) (MIT), which runs Vulkan on Metal, both from the Vulkan SDK. The fonts and pictures are in [assets/CREDITS.md](../assets/CREDITS.md).
