@@ -30,7 +30,14 @@ It's early days, so expect rough edges.
 
 ## Try it
 
-There's no download yet, so [build it](#build-it) and run `build/release/sameframe`.
+[Download it](https://github.com/rcarty/SameFrame/releases/latest) for Windows or Linux (Ubuntu 24.04 or newer), unpack it anywhere and run `sameframe`. Windows may warn you that it doesn't know the app, as it isn't signed.
+
+On a Mac with an Apple chip and macOS 26 or newer, paste this into Terminal. macOS blocks the same file if it comes from a browser, as Apple hasn't checked it.
+
+```sh
+curl -L https://github.com/rcarty/SameFrame/releases/download/v0.1.0/sameframe-0.1.0-macos-arm64.tar.gz | tar xz
+sameframe-0.1.0-macos-arm64/sameframe
+```
 
 Drag the lines to compare the APIs, drag the picture to look around, and pick another demo under **Demos**.
 
